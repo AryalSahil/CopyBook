@@ -48,6 +48,7 @@ import { NotebookEditor } from './components/NotebookEditor';
 import { SettingsView } from './components/SettingsView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { PWAStatusBanner } from './components/PWAStatusBanner';
+import { Analytics } from '@vercel/analytics/react';
 
 const EMPTY_SHELF_IMG = '/src/assets/images/study_desk_editorial_1798822074908.jpg';
 
@@ -868,6 +869,7 @@ function CopyBookApp() {
       )}
 
       <PWAStatusBanner pendingCount={pendingSyncCount} />
+      <Analytics />
     </div>
   );
 }
