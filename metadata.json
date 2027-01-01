@@ -1,0 +1,6 @@
+{
+  "name": "CopyBook",
+  "description": "A digital student notebook web application with realistic ruled exercise-book pages, automatic multi-page pagination, offline cloud sync, document analysis, and vector PDF export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

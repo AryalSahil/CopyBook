@@ -1,0 +1,293 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHex(color) {
+      return color is string && color.size() == 7 && color.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidTemplate(t) {
+      return t in ['ruled', 'blank', 'grid', 'dotted', 'cornell'];
+    }
+
+    function isValidPaperSize(s) {
+      return s in ['A4', 'Letter', 'B5'];
+    }
+
+    function isValidCoverStyle(s) {
+      return s in ['classic', 'minimal', 'academic', 'banded'];
+    }
+
+    function isValidTheme(t) {
+      return t in ['light', 'dark', 'system'];
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'displayName', 'theme', 'defaultTemplate',
+          'defaultFontSize', 'defaultPaperSize', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'displayName', 'institution', 'semester', 'academicYear',
+          'theme', 'defaultTemplate', 'defaultFontFamily', 'defaultFontSize',
+          'defaultPaperSize', 'photoUrl', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('institution' in data) || (data.institution is string && data.institution.size() <= 180))
+        && (!('semester' in data) || (data.semester is string && data.semester.size() <= 60))
+        && (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() <= 40))
+        && isValidTheme(data.theme)
+        && isValidTemplate(data.defaultTemplate)
+        && (!('defaultFontFamily' in data) || (data.defaultFontFamily is string && data.defaultFontFamily.size() <= 80))
+        && (data.defaultFontSize is number) && data.defaultFontSize >= 12 && data.defaultFontSize <= 28
+        && isValidPaperSize(data.defaultPaperSize)
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotebook(data, userId, notebookId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'subject', 'coverColor', 'coverAccent',
+          'coverStyle', 'template', 'paperSize', 'includeCover', 'fontFamily',
+          'fontSize', 'pageCount', 'archived', 'createdAt', 'updatedAt', 'lastOpenedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'subject', 'description', 'coverColor', 'coverAccent',
+          'coverStyle', 'template', 'paperSize', 'includeCover', 'studentName',
+          'institution', 'semester', 'academicYear', 'fontFamily', 'fontSize',
+          'pageCount', 'archived', 'createdAt', 'updatedAt', 'lastOpenedAt'
+        ])
+        && data.id == notebookId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80
+        && (!('description' in data) || (data.description is string && data.description.size() <= 500))
+        && isValidHex(data.coverColor)
+        && isValidHex(data.coverAccent)
+        && isValidCoverStyle(data.coverStyle)
+        && isValidTemplate(data.template)
+        && isValidPaperSize(data.paperSize)
+        && data.includeCover is bool
+        && (!('studentName' in data) || (data.studentName is string && data.studentName.size() <= 120))
+        && (!('institution' in data) || (data.institution is string && data.institution.size() <= 180))
+        && (!('semester' in data) || (data.semester is string && data.semester.size() <= 60))
+        && (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() <= 40))
+        && data.fontFamily is string && data.fontFamily.size() >= 1 && data.fontFamily.size() <= 80
+        && (data.fontSize is number) && data.fontSize >= 12 && data.fontSize <= 28
+        && (data.pageCount is number) && data.pageCount >= 1 && data.pageCount <= 500
+        && data.archived is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.lastOpenedAt is timestamp;
+    }
+
+    function isValidPage(data, userId, notebookId, pageId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'notebookId', 'pageNumber', 'contentHtml',
+          'cueHtml', 'summaryHtml', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'notebookId', 'pageNumber', 'contentHtml',
+          'cueHtml', 'summaryHtml', 'headerDate', 'createdAt', 'updatedAt'
+        ])
+        && data.id == pageId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.notebookId == notebookId
+        && isValidId(data.notebookId)
+        && (data.pageNumber is number) && data.pageNumber >= 1 && data.pageNumber <= 500
+        && data.contentHtml is string && data.contentHtml.size() <= 450000
+        && data.cueHtml is string && data.cueHtml.size() <= 40000
+        && data.summaryHtml is string && data.summaryHtml.size() <= 40000
+        && (!('headerDate' in data) || (data.headerDate is string && data.headerDate.size() <= 60))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttachment(data, userId, notebookId, attachmentId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'notebookId', 'fileName', 'mimeType',
+          'fileSize', 'summaryText', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'notebookId', 'fileName', 'mimeType',
+          'fileSize', 'summaryText', 'createdAt'
+        ])
+        && data.id == attachmentId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.notebookId == notebookId
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 160
+        && (data.fileSize is number) && data.fileSize >= 0 && data.fileSize <= 25000000
+        && data.summaryText is string && data.summaryText.size() <= 100000
+        && data.createdAt is timestamp;
+    }
+
+    function parentNotebookOwned(userId, notebookId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/notebooks/$(notebookId))
+        && get(/databases/$(database)/documents/users/$(userId)/notebooks/$(notebookId)).data.ownerId == request.auth.uid;
+    }
+
+    // Users collection: strict owner-only access, zero list enumeration
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'institution', 'semester', 'academicYear',
+          'theme', 'defaultTemplate', 'defaultFontFamily', 'defaultFontSize',
+          'defaultPaperSize', 'photoUrl', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
+
+      // User notebooks subcollection
+      match /notebooks/{notebookId} {
+        allow get: if isValidId(userId) && isValidId(notebookId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(notebookId)
+          && isOwner(userId)
+          && isValidNotebook(incoming(), userId, notebookId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && incoming().lastOpenedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(notebookId)
+          && isOwner(userId)
+          && isValidNotebook(incoming(), userId, notebookId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && (
+            (
+              incoming().updatedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'subject', 'description', 'coverColor', 'coverAccent',
+                'coverStyle', 'template', 'paperSize', 'includeCover', 'studentName',
+                'institution', 'semester', 'academicYear', 'fontFamily', 'fontSize',
+                'pageCount', 'archived', 'updatedAt', 'lastOpenedAt'
+              ])
+            )
+            ||
+            (
+              incoming().lastOpenedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['lastOpenedAt'])
+            )
+          );
+        allow delete: if isVerified() && isValidId(userId) && isValidId(notebookId) && isOwner(userId);
+
+        // Notebook pages subcollection
+        match /pages/{pageId} {
+          allow get: if isValidId(userId) && isValidId(notebookId) && isValidId(pageId) && isOwner(userId);
+          allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid && resource.data.notebookId == notebookId;
+          allow create: if isVerified()
+            && isValidId(userId)
+            && isValidId(notebookId)
+            && isValidId(pageId)
+            && isOwner(userId)
+            && isValidPage(incoming(), userId, notebookId, pageId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && parentNotebookOwned(userId, notebookId);
+          allow update: if isVerified()
+            && isValidId(userId)
+            && isValidId(notebookId)
+            && isValidId(pageId)
+            && isOwner(userId)
+            && isValidPage(incoming(), userId, notebookId, pageId)
+            && incoming().id == existing().id
+            && incoming().ownerId == existing().ownerId
+            && incoming().notebookId == existing().notebookId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'pageNumber', 'contentHtml', 'cueHtml', 'summaryHtml', 'headerDate', 'updatedAt'
+              ])
+            )
+            && parentNotebookOwned(userId, notebookId);
+          allow delete: if isVerified()
+            && isValidId(userId)
+            && isValidId(notebookId)
+            && isValidId(pageId)
+            && isOwner(userId)
+            && parentNotebookOwned(userId, notebookId);
+        }
+
+        // Document analysis attachment notes subcollection
+        match /attachments/{attachmentId} {
+          allow get: if isValidId(userId) && isValidId(notebookId) && isValidId(attachmentId) && isOwner(userId);
+          allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid && resource.data.notebookId == notebookId;
+          allow create: if isVerified()
+            && isValidId(userId)
+            && isValidId(notebookId)
+            && isValidId(attachmentId)
+            && isOwner(userId)
+            && isValidAttachment(incoming(), userId, notebookId, attachmentId)
+            && incoming().createdAt == request.time
+            && parentNotebookOwned(userId, notebookId);
+          allow update: if false;
+          allow delete: if isVerified()
+            && isValidId(userId)
+            && isValidId(notebookId)
+            && isValidId(attachmentId)
+            && isOwner(userId);
+        }
+      }
+    }
+  }
+}

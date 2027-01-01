@@ -1,0 +1,107 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user settings, student identity defaults, and notebook preferences isolated per user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Firebase Auth UID owning this profile." },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Student display name." },
+        "institution": { "type": "string", "maxLength": 180, "description": "College, school, or institution name." },
+        "semester": { "type": "string", "maxLength": 60, "description": "Default semester label." },
+        "academicYear": { "type": "string", "maxLength": 40, "description": "Default academic year." },
+        "theme": { "type": "string", "enum": ["light", "dark", "system"], "description": "UI theme preference." },
+        "defaultTemplate": { "type": "string", "enum": ["ruled", "blank", "grid", "dotted", "cornell"], "description": "Default notebook template." },
+        "defaultFontFamily": { "type": "string", "maxLength": 80, "description": "Default editor font family." },
+        "defaultFontSize": { "type": "number", "description": "Default editor font size in pixels (12-28)." },
+        "defaultPaperSize": { "type": "string", "enum": ["A4", "Letter", "B5"], "description": "Default paper size." },
+        "photoUrl": { "type": "string", "maxLength": 500, "description": "Optional profile avatar URL." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server last update timestamp." }
+      },
+      "required": ["ownerId", "displayName", "theme", "defaultTemplate", "defaultFontSize", "defaultPaperSize", "createdAt", "updatedAt"]
+    },
+    "Notebook": {
+      "title": "Notebook",
+      "description": "Metadata, cover styling, and defaults for a single digital exercise book.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 500 },
+        "coverColor": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "coverAccent": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "coverStyle": { "type": "string", "enum": ["classic", "minimal", "academic", "banded"] },
+        "template": { "type": "string", "enum": ["ruled", "blank", "grid", "dotted", "cornell"] },
+        "paperSize": { "type": "string", "enum": ["A4", "Letter", "B5"] },
+        "includeCover": { "type": "boolean" },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "institution": { "type": "string", "maxLength": 180 },
+        "semester": { "type": "string", "maxLength": 60 },
+        "academicYear": { "type": "string", "maxLength": 40 },
+        "fontFamily": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "fontSize": { "type": "number" },
+        "pageCount": { "type": "number" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "lastOpenedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "subject", "coverColor", "coverAccent", "coverStyle", "template", "paperSize", "includeCover", "fontFamily", "fontSize", "pageCount", "archived", "createdAt", "updatedAt", "lastOpenedAt"]
+    },
+    "NotebookPage": {
+      "title": "NotebookPage",
+      "description": "A single physical paginated sheet inside a notebook.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "notebookId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pageNumber": { "type": "number" },
+        "contentHtml": { "type": "string", "maxLength": 450000 },
+        "cueHtml": { "type": "string", "maxLength": 40000 },
+        "summaryHtml": { "type": "string", "maxLength": 40000 },
+        "headerDate": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "notebookId", "pageNumber", "contentHtml", "cueHtml", "summaryHtml", "createdAt", "updatedAt"]
+    },
+    "AttachmentNote": {
+      "title": "AttachmentNote",
+      "description": "Saved summary or structured extraction produced from an uploaded study document.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "notebookId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "fileSize": { "type": "number" },
+        "summaryText": { "type": "string", "maxLength": 100000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "notebookId", "fileName", "mimeType", "fileSize", "summaryText", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private profile and preferences for an authenticated student. Strictly owner-only."
+    },
+    "/users/{userId}/notebooks/{notebookId}": {
+      "schema": { "$ref": "#/entities/Notebook" },
+      "description": "Student exercise books scoped strictly under the owning userId."
+    },
+    "/users/{userId}/notebooks/{notebookId}/pages/{pageId}": {
+      "schema": { "$ref": "#/entities/NotebookPage" },
+      "description": "Individual physical notebook pages inside a user notebook."
+    },
+    "/users/{userId}/notebooks/{notebookId}/attachments/{attachmentId}": {
+      "schema": { "$ref": "#/entities/AttachmentNote" },
+      "description": "Extracted notes and summaries from uploaded study files."
+    }
+  }
+}

@@ -1,0 +1,873 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signOut, User } from 'firebase/auth';
+import {
+  Archive,
+  BookOpen,
+  Clock,
+  LayoutDashboard,
+  Library,
+  Loader2,
+  LogOut,
+  Menu,
+  Plus,
+  Search,
+  Settings,
+  X,
+} from 'lucide-react';
+import { auth } from './lib/firebase';
+import {
+  createNotebook,
+  deleteNotebookAndPages,
+  duplicateNotebook,
+  ensureUserProfile,
+  flushPendingOfflineOps,
+  formatRelativeTime,
+  listNotebooks,
+  markNotebookOpened,
+  timestampToMs,
+  updateNotebookMetadata,
+  updateUserProfile,
+} from './lib/notebookService';
+import { clearUserOfflineCache, listPendingOpsForUser } from './lib/offlineStore';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
+import {
+  CoverStyle,
+  Notebook,
+  NotebookTemplate,
+  PaperSize,
+  ThemePreference,
+  UserProfile,
+} from './types/notebook';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { LandingPage } from './components/LandingPage';
+import { AuthView } from './components/AuthView';
+import { NotebookCoverCard } from './components/NotebookCoverCard';
+import { CreateEditNotebookModal } from './components/CreateEditNotebookModal';
+import { DeleteConfirmModal } from './components/DeleteConfirmModal';
+import { NotebookEditor } from './components/NotebookEditor';
+import { SettingsView } from './components/SettingsView';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { PWAStatusBanner } from './components/PWAStatusBanner';
+
+const EMPTY_SHELF_IMG = '/src/assets/images/study_desk_editorial_1798822074908.jpg';
+
+type NavTab = 'dashboard' | 'all' | 'recent' | 'archived' | 'settings';
+type SortKey = 'modified' | 'created' | 'name';
+
+function applyTheme(theme: ThemePreference) {
+  const root = document.documentElement;
+  if (theme === 'dark') {
+    root.classList.add('dark');
+  } else if (theme === 'light') {
+    root.classList.remove('dark');
+  } else {
+    const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+    root.classList.toggle('dark', Boolean(prefersDark));
+  }
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <CopyBookApp />
+    </ErrorBoundary>
+  );
+}
+
+function CopyBookApp() {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [unauthScreen, setUnauthScreen] = useState<'landing' | 'login' | 'signup'>('landing');
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const isOnline = useOnlineStatus();
+
+  const [notebooks, setNotebooks] = useState<Notebook[]>([]);
+  const [loadingBooks, setLoadingBooks] = useState(false);
+  const [booksError, setBooksError] = useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [activeNotebook, setActiveNotebook] = useState<Notebook | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<SortKey>('modified');
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingNotebook, setEditingNotebook] = useState<Notebook | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Notebook | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
+  };
+
+  // Auth listener
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      setUser(fbUser);
+      setAuthReady(true);
+      if (!fbUser) {
+        setProfile(null);
+        setNotebooks([]);
+        setActiveNotebook(null);
+        applyTheme('light');
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Load profile + notebooks once signed in
+  const loadWorkspace = useCallback(async (fbUser: User) => {
+    setLoadingBooks(true);
+    setBooksError(null);
+    try {
+      const [prof, books] = await Promise.all([
+        ensureUserProfile(fbUser.uid, {
+          displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Student',
+          photoUrl: fbUser.photoURL,
+        }),
+        listNotebooks(fbUser.uid),
+      ]);
+      setProfile(prof);
+      applyTheme(prof.theme || 'light');
+      setNotebooks(books);
+    } catch (err) {
+      setBooksError(
+        err instanceof Error ? err.message : 'Unable to load your notebooks right now.'
+      );
+    } finally {
+      setLoadingBooks(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !user) return;
+    void loadWorkspace(user);
+  }, [authReady, user, loadWorkspace]);
+
+  // Monitor pending offline sync ops & automatically flush when online returns
+  useEffect(() => {
+    if (!user) {
+      setPendingSyncCount(0);
+      return;
+    }
+    let active = true;
+    const checkAndSync = async () => {
+      if (isOnline) {
+        const res = await flushPendingOfflineOps(user.uid);
+        if (active && res.synced > 0) {
+          showToast(`Synced ${res.synced} offline change${res.synced === 1 ? '' : 's'}`);
+        }
+        if (active && res.conflicts > 0) {
+          showToast(`${res.conflicts} edit conflict saved safely as local draft`);
+        }
+      }
+      const ops = await listPendingOpsForUser(user.uid);
+      if (active) setPendingSyncCount(ops.length);
+    };
+    void checkAndSync();
+    return () => {
+      active = false;
+    };
+  }, [user, isOnline]);
+
+  // Derived collections
+  const activeNotebooks = useMemo(
+    () => notebooks.filter((n) => !n.archived),
+    [notebooks]
+  );
+  const archivedNotebooks = useMemo(
+    () => notebooks.filter((n) => n.archived),
+    [notebooks]
+  );
+  const totalPages = useMemo(
+    () => notebooks.reduce((sum, n) => sum + (n.pageCount || 1), 0),
+    [notebooks]
+  );
+  const mostRecentEdit = useMemo(() => {
+    if (notebooks.length === 0) return '—';
+    const sorted = [...notebooks].sort(
+      (a, b) =>
+        timestampToMs(b.updatedAt || b.lastOpenedAt) -
+        timestampToMs(a.updatedAt || a.lastOpenedAt)
+    );
+    return formatRelativeTime(sorted[0].updatedAt || sorted[0].lastOpenedAt);
+  }, [notebooks]);
+
+  const recentlyOpened = useMemo(
+    () =>
+      [...activeNotebooks]
+        .sort((a, b) => timestampToMs(b.lastOpenedAt) - timestampToMs(a.lastOpenedAt))
+        .slice(0, 4),
+    [activeNotebooks]
+  );
+
+  const filteredAndSorted = useMemo(() => {
+    const base = activeTab === 'archived' ? archivedNotebooks : activeNotebooks;
+    const q = searchQuery.trim().toLowerCase();
+    const matched = q
+      ? base.filter(
+          (n) =>
+            n.title.toLowerCase().includes(q) ||
+            n.subject.toLowerCase().includes(q) ||
+            (n.description || '').toLowerCase().includes(q)
+        )
+      : base;
+
+    return [...matched].sort((a, b) => {
+      if (sortBy === 'name') return a.title.localeCompare(b.title);
+      if (sortBy === 'created') return timestampToMs(b.createdAt) - timestampToMs(a.createdAt);
+      return (
+        timestampToMs(b.updatedAt || b.lastOpenedAt) -
+        timestampToMs(a.updatedAt || a.lastOpenedAt)
+      );
+    });
+  }, [activeTab, activeNotebooks, archivedNotebooks, searchQuery, sortBy]);
+
+  // Handlers
+  const handleOpenNotebook = (nb: Notebook) => {
+    setActiveNotebook(nb);
+    if (user) {
+      void markNotebookOpened(user.uid, nb.id);
+      setNotebooks((prev) =>
+        prev.map((item) =>
+          item.id === nb.id ? { ...item, lastOpenedAt: new Date() } : item
+        )
+      );
+    }
+  };
+
+  const handleSaveNotebookForm = async (data: {
+    title: string;
+    subject: string;
+    description: string;
+    coverColor: string;
+    coverAccent: string;
+    coverStyle: CoverStyle;
+    template: NotebookTemplate;
+    paperSize: PaperSize;
+    includeCover: boolean;
+    studentName: string;
+    institution: string;
+    semester: string;
+    academicYear: string;
+    fontFamily: string;
+    fontSize: number;
+  }) => {
+    if (!user) return;
+    if (editingNotebook) {
+      await updateNotebookMetadata(user.uid, editingNotebook.id, data);
+      const updated: Notebook = {
+        ...editingNotebook,
+        ...data,
+        updatedAt: new Date(),
+      };
+      setNotebooks((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+      if (activeNotebook?.id === updated.id) {
+        setActiveNotebook(updated);
+      }
+      showToast('Notebook updated');
+    } else {
+      const { notebook } = await createNotebook(user.uid, data);
+      setNotebooks((prev) => [notebook, ...prev]);
+      setActiveNotebook(notebook);
+      showToast('New copy created');
+    }
+  };
+
+  const handleDuplicate = async (nb: Notebook) => {
+    if (!user) return;
+    try {
+      const copy = await duplicateNotebook(user.uid, nb);
+      setNotebooks((prev) => [copy, ...prev]);
+      showToast(`Duplicated "${nb.title}"`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to duplicate copy.');
+    }
+  };
+
+  const handleToggleArchive = async (nb: Notebook) => {
+    if (!user) return;
+    const nextArchived = !nb.archived;
+    try {
+      await updateNotebookMetadata(user.uid, nb.id, { archived: nextArchived });
+      setNotebooks((prev) =>
+        prev.map((item) =>
+          item.id === nb.id ? { ...item, archived: nextArchived, updatedAt: new Date() } : item
+        )
+      );
+      showToast(nextArchived ? 'Moved to Archive' : 'Restored to library');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to update copy.');
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!user || !deleteTarget) return;
+    setDeleting(true);
+    try {
+      await deleteNotebookAndPages(user.uid, deleteTarget.id);
+      setNotebooks((prev) => prev.filter((n) => n.id !== deleteTarget.id));
+      if (activeNotebook?.id === deleteTarget.id) setActiveNotebook(null);
+      showToast('Notebook deleted');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete notebook.');
+    } finally {
+      setDeleting(false);
+      setDeleteTarget(null);
+    }
+  };
+
+  const handleSaveProfile = async (updates: {
+    displayName: string;
+    institution: string;
+    semester: string;
+    academicYear: string;
+    theme: ThemePreference;
+    defaultTemplate: NotebookTemplate;
+    defaultFontFamily: string;
+    defaultFontSize: number;
+    defaultPaperSize: PaperSize;
+  }) => {
+    if (!user) return;
+    await updateUserProfile(user.uid, updates);
+    applyTheme(updates.theme);
+    setProfile((prev) =>
+      prev
+        ? { ...prev, ...updates }
+        : { ownerId: user.uid, ...updates }
+    );
+    showToast('Preferences saved');
+  };
+
+  const handleSignOut = async () => {
+    if (user) {
+      await clearUserOfflineCache(user.uid);
+    }
+    await signOut(auth);
+    setUnauthScreen('landing');
+  };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F4F5F7] dark:bg-[#0D1117]">
+        <Loader2 className="w-6 h-6 animate-spin text-[#1E3A5F] dark:text-blue-400" />
+      </div>
+    );
+  }
+
+  if (!user) {
+    if (unauthScreen === 'landing') {
+      return (
+        <>
+          <LandingPage
+            isAuthenticated={false}
+            onGetStarted={() => setUnauthScreen('signup')}
+            onLogin={() => setUnauthScreen('login')}
+            onOpenDashboard={() => setUnauthScreen('login')}
+          />
+          <PWAStatusBanner />
+        </>
+      );
+    }
+    return (
+      <>
+        <AuthView
+          initialMode={unauthScreen}
+          onBackToHome={() => setUnauthScreen('landing')}
+        />
+        <PWAStatusBanner />
+      </>
+    );
+  }
+
+  if (activeNotebook) {
+    return (
+      <>
+        <NotebookEditor
+          uid={user.uid}
+          notebook={activeNotebook}
+          onBack={() => {
+            setActiveNotebook(null);
+            void loadWorkspace(user);
+          }}
+          onNotebookUpdated={(updated) => {
+            setActiveNotebook(updated);
+            setNotebooks((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+          }}
+          onEditNotebookDetails={(nb) => {
+            setEditingNotebook(nb);
+            setModalOpen(true);
+          }}
+        />
+        <CreateEditNotebookModal
+          open={modalOpen}
+          editingNotebook={editingNotebook}
+          profile={profile}
+          onClose={() => {
+            setModalOpen(false);
+            setEditingNotebook(null);
+          }}
+          onSubmit={handleSaveNotebookForm}
+        />
+        <PWAStatusBanner pendingCount={pendingSyncCount} />
+      </>
+    );
+  }
+
+  const navItems: { id: NavTab; label: string; icon: typeof LayoutDashboard; count?: number }[] = [
+    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'all', label: 'All Notebooks', icon: Library, count: activeNotebooks.length },
+    { id: 'recent', label: 'Recent', icon: Clock },
+    { id: 'archived', label: 'Archived', icon: Archive, count: archivedNotebooks.length },
+    { id: 'settings', label: 'Settings', icon: Settings },
+  ];
+
+  const firstName =
+    (profile?.displayName || user.displayName || 'Student').split(' ')[0];
+
+  const sidebarContent = (
+    <div className="flex flex-col h-full bg-white dark:bg-[#11161D] border-r border-slate-200 dark:border-slate-800">
+      <div className="h-16 px-5 flex items-center justify-between border-b border-slate-100 dark:border-slate-800/80">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-[#1E3A5F] text-white flex items-center justify-center">
+            <BookOpen className="w-4 h-4" />
+          </div>
+          <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+            CopyBook
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-label="Close navigation"
+          className="lg:hidden w-8 h-8 rounded-md flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      <div className="p-4">
+        <button
+          type="button"
+          onClick={() => {
+            setEditingNotebook(null);
+            setModalOpen(true);
+            setMobileMenuOpen(false);
+          }}
+          className="w-full h-10 px-4 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-sm font-medium flex items-center justify-center gap-2 transition-colors shadow-sm whitespace-nowrap"
+        >
+          <Plus className="w-4 h-4" />
+          Create New Copy
+        </button>
+      </div>
+
+      <nav className="flex-1 px-3 space-y-0.5 overflow-y-auto">
+        {navItems.map(({ id, label, icon: Icon, count }) => {
+          const active = activeTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                setActiveTab(id);
+                setMobileMenuOpen(false);
+              }}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+                active
+                  ? 'bg-slate-100 dark:bg-slate-800/90 text-slate-900 dark:text-white'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Icon className="w-4 h-4 shrink-0" />
+                {label}
+              </span>
+              {typeof count === 'number' && count > 0 && (
+                <span className="text-xs font-mono-num text-slate-400">{count}</span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Sidebar PWA Install Button */}
+      <div className="px-3 pb-2">
+        <PWAInstallButton variant="sidebar" label="Install CopyBook App" />
+      </div>
+
+      {/* Bottom Profile Summary */}
+      <div className="p-3 border-t border-slate-100 dark:border-slate-800/80">
+        <div className="flex items-center gap-3 p-2 rounded-lg">
+          {profile?.photoUrl || user.photoURL ? (
+            <img
+              src={profile?.photoUrl || user.photoURL || ''}
+              alt={profile?.displayName || 'Student'}
+              referrerPolicy="no-referrer"
+              className="w-8 h-8 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+            />
+          ) : (
+            <div className="w-8 h-8 rounded-full bg-[#1E3A5F] text-white text-xs font-semibold flex items-center justify-center shrink-0">
+              {firstName.charAt(0).toUpperCase()}
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+              {profile?.displayName || user.displayName || 'Student'}
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              {user.email}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            title="Sign out"
+            aria-label="Sign out"
+            className="w-7 h-7 rounded-md flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 shrink-0 transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen flex bg-[#F4F5F7] dark:bg-[#0D1117]">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:block w-64 shrink-0 h-screen sticky top-0">
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div className="w-64 h-full shadow-2xl">{sidebarContent}</div>
+          <div
+            className="flex-1 bg-slate-950/40 backdrop-blur-[1px]"
+            onClick={() => setMobileMenuOpen(false)}
+            aria-hidden="true"
+          />
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Mobile Top Bar */}
+        <header className="lg:hidden h-14 px-4 bg-white dark:bg-[#11161D] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between sticky top-0 z-30">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation"
+              className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <span className="font-display text-base font-bold text-slate-900 dark:text-white">
+              CopyBook
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingNotebook(null);
+              setModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#1E3A5F] text-white text-xs font-medium whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            New Copy
+          </button>
+        </header>
+
+        <main className="flex-1 pb-20 lg:pb-0">
+          {activeTab === 'settings' ? (
+            <SettingsView
+              profile={profile}
+              userEmail={user.email}
+              onSaveProfile={handleSaveProfile}
+              onSignOut={() => void handleSignOut()}
+            />
+          ) : (
+            <div className="max-w-7xl mx-auto px-4 sm:px-8 lg:px-10 py-6 sm:py-8 space-y-8">
+              {/* Top Heading & Search Bar */}
+              <div className="flex flex-col md:flex-row md:items-end justify-between gap-5">
+                <div>
+                  <h1 className="font-display text-2xl sm:text-3xl font-semibold text-slate-900 dark:text-white tracking-tight">
+                    {activeTab === 'dashboard'
+                      ? `Welcome back, ${firstName}`
+                      : activeTab === 'all'
+                      ? 'All Notebooks'
+                      : activeTab === 'recent'
+                      ? 'Recently Opened'
+                      : 'Archived Notebooks'}
+                  </h1>
+                  <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+                    {activeTab === 'dashboard'
+                      ? 'Pick up where you left off or start a fresh ruled copy.'
+                      : activeTab === 'archived'
+                      ? 'Notebooks moved out of your active desk.'
+                      : 'Organize, search, and export your study notebooks.'}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap">
+                  <div className="relative flex-1 min-w-[180px] sm:w-64">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search title or subject..."
+                      className="w-full h-10 pl-9 pr-3 rounded-lg bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600/25 focus:border-blue-600"
+                    />
+                  </div>
+                  <select
+                    aria-label="Sort notebooks"
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as SortKey)}
+                    className="h-10 px-3 rounded-lg bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none shrink-0"
+                  >
+                    <option value="modified">Sort: Last modified</option>
+                    <option value="created">Sort: Date created</option>
+                    <option value="name">Sort: Name (A–Z)</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Clean Stats Strip on Dashboard */}
+              {activeTab === 'dashboard' && (
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 py-4 px-5 sm:px-6 bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 rounded-xl">
+                  <div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">Total Notebooks</div>
+                    <div className="font-mono-num text-2xl font-semibold text-slate-900 dark:text-white mt-0.5">
+                      {activeNotebooks.length}
+                    </div>
+                  </div>
+                  <div className="lg:border-l border-slate-100 dark:border-slate-800 lg:pl-6">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">Pages Written</div>
+                    <div className="font-mono-num text-2xl font-semibold text-slate-900 dark:text-white mt-0.5">
+                      {totalPages}
+                    </div>
+                  </div>
+                  <div className="lg:border-l border-slate-100 dark:border-slate-800 lg:pl-6">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">Last Edited</div>
+                    <div className="font-mono-num text-2xl font-semibold text-slate-900 dark:text-white mt-0.5">
+                      {mostRecentEdit}
+                    </div>
+                  </div>
+                  <div className="lg:border-l border-slate-100 dark:border-slate-800 lg:pl-6">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">Archived</div>
+                    <div className="font-mono-num text-2xl font-semibold text-slate-900 dark:text-white mt-0.5">
+                      {archivedNotebooks.length}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {booksError && (
+                <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-sm text-red-700 dark:text-red-300 flex items-center justify-between">
+                  <span>{booksError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void loadWorkspace(user)}
+                    className="underline font-medium ml-4 shrink-0"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+
+              {loadingBooks ? (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5 sm:gap-6">
+                  {[1, 2, 3, 4].map((i) => (
+                    <div key={i} className="space-y-3 animate-pulse">
+                      <div className="aspect-[3/4] rounded-r-xl rounded-l-[4px] bg-slate-200 dark:bg-slate-800" />
+                      <div className="h-4 w-3/4 bg-slate-200 dark:bg-slate-800 rounded" />
+                      <div className="h-3 w-1/2 bg-slate-200 dark:bg-slate-800 rounded" />
+                    </div>
+                  ))}
+                </div>
+              ) : activeNotebooks.length === 0 && activeTab !== 'archived' ? (
+                <div className="bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden grid md:grid-cols-12 items-stretch">
+                  <div className="md:col-span-6 p-7 sm:p-12 flex flex-col justify-center">
+                    <h2 className="font-display text-2xl font-semibold text-slate-900 dark:text-white tracking-tight mb-3">
+                      Create your first digital copy
+                    </h2>
+                    <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed mb-6 max-w-md">
+                      Choose between Standard Ruled, Blank, Grid, Dotted, or Cornell notes. Every page auto-saves as you type, works offline, and exports as a sharp vector PDF.
+                    </p>
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingNotebook(null);
+                          setModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-sm font-medium transition-colors"
+                      >
+                        <Plus className="w-4 h-4" />
+                        Create New Copy
+                      </button>
+                    </div>
+                  </div>
+                  <div className="md:col-span-6 relative min-h-[220px] bg-slate-100 dark:bg-slate-900">
+                    <img
+                      src={EMPTY_SHELF_IMG}
+                      alt="Stack of cloth-bound student notebooks"
+                      referrerPolicy="no-referrer"
+                      className="absolute inset-0 w-full h-full object-cover"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {activeTab === 'dashboard' && !searchQuery && recentlyOpened.length > 0 && (
+                    <section className="space-y-4">
+                      <div className="flex items-center justify-between">
+                        <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                          Recently Opened
+                        </h2>
+                        {activeNotebooks.length > 4 && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('all')}
+                            className="text-xs font-medium text-[#1E3A5F] dark:text-blue-400 hover:underline"
+                          >
+                            View all notebooks
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+                        {recentlyOpened.map((nb) => (
+                          <NotebookCoverCard
+                            key={nb.id}
+                            notebook={nb}
+                            onOpen={handleOpenNotebook}
+                            onEdit={(item) => {
+                              setEditingNotebook(item);
+                              setModalOpen(true);
+                            }}
+                            onDuplicate={(item) => void handleDuplicate(item)}
+                            onToggleArchive={(item) => void handleToggleArchive(item)}
+                            onDelete={(item) => setDeleteTarget(item)}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  <section className="space-y-4">
+                    <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                      {activeTab === 'archived'
+                        ? 'Archived Copies'
+                        : searchQuery
+                        ? `Search results (${filteredAndSorted.length})`
+                        : 'All Notebooks'}
+                    </h2>
+                    {filteredAndSorted.length === 0 ? (
+                      <div className="py-16 text-center bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 rounded-xl text-sm text-slate-500">
+                        {searchQuery
+                          ? `No notebooks match "${searchQuery}".`
+                          : 'No archived notebooks yet.'}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 sm:gap-6">
+                        {filteredAndSorted.map((nb) => (
+                          <NotebookCoverCard
+                            key={nb.id}
+                            notebook={nb}
+                            onOpen={handleOpenNotebook}
+                            onEdit={(item) => {
+                              setEditingNotebook(item);
+                              setModalOpen(true);
+                            }}
+                            onDuplicate={(item) => void handleDuplicate(item)}
+                            onToggleArchive={(item) => void handleToggleArchive(item)}
+                            onDelete={(item) => setDeleteTarget(item)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </>
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Dedicated Mobile Bottom Tab Navigation Bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-[#11161D]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
+      >
+        <div className="grid grid-cols-5 h-16">
+          {(
+            [
+              { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
+              { id: 'all', label: 'Copies', icon: Library },
+              { id: 'recent', label: 'Recent', icon: Clock },
+              { id: 'archived', label: 'Archive', icon: Archive },
+              { id: 'settings', label: 'Settings', icon: Settings },
+            ] as const
+          ).map(({ id, label, icon: Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveTab(id)}
+                className={`flex flex-col items-center justify-center gap-1 min-h-[44px] transition-colors ${
+                  active
+                    ? 'text-[#1E3A5F] dark:text-blue-400 font-semibold'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span className="text-[10px] leading-none">{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Create / Edit Modal */}
+      <CreateEditNotebookModal
+        open={modalOpen}
+        editingNotebook={editingNotebook}
+        profile={profile}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingNotebook(null);
+        }}
+        onSubmit={handleSaveNotebookForm}
+      />
+
+      {/* Delete Confirmation */}
+      <DeleteConfirmModal
+        open={Boolean(deleteTarget)}
+        title={`Delete "${deleteTarget?.title ?? ''}"?`}
+        description="This notebook and all of its written pages and saved document notes will be permanently removed."
+        confirmLabel="Delete notebook"
+        busy={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
+
+      {/* Subtle Toast */}
+      {toast && (
+        <div className="fixed bottom-20 lg:bottom-5 right-4 sm:right-5 z-50 px-4 py-2.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-medium shadow-lg">
+          {toast}
+        </div>
+      )}
+
+      <PWAStatusBanner pendingCount={pendingSyncCount} />
+    </div>
+  );
+}

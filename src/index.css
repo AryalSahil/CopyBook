@@ -1,0 +1,280 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Bricolage Grotesque', system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-serif: 'Lora', Georgia, serif;
+    --font-hand: 'Caveat', cursive;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+.font-hand {
+  font-family: var(--font-hand);
+}
+.font-editorial {
+  font-family: var(--font-serif);
+}
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Realistic Paper Surfaces */
+.paper-sheet {
+  background-color: #ffffff;
+  color: #1a2233;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.06),
+    0 8px 24px rgba(15, 23, 42, 0.08),
+    0 0 0 1px rgba(15, 23, 42, 0.06);
+  position: relative;
+  overflow: hidden;
+}
+
+.dark .paper-sheet {
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.35),
+    0 14px 36px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+/* Ruled notebook writing lines aligned strictly to 28px line-height */
+.paper-ruled-bg {
+  background-image:
+    linear-gradient(
+      to bottom,
+      transparent 0px,
+      transparent 27px,
+      rgba(75, 134, 210, 0.44) 27px,
+      rgba(75, 134, 210, 0.44) 28px
+    );
+  background-size: 100% 28px;
+  background-position: 0 0;
+  background-repeat: repeat-y;
+}
+
+/* Graph / Grid paper */
+.paper-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(91, 145, 214, 0.22) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(91, 145, 214, 0.22) 1px, transparent 1px),
+    linear-gradient(to right, rgba(59, 112, 184, 0.34) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(59, 112, 184, 0.34) 1px, transparent 1px);
+  background-size: 20px 20px, 20px 20px, 100px 100px, 100px 100px;
+}
+
+/* Dotted bullet-journal paper */
+.paper-dotted-bg {
+  background-image: radial-gradient(rgba(100, 116, 139, 0.42) 1.15px, transparent 1.15px);
+  background-size: 28px 28px;
+  background-position: 14px 14px;
+}
+
+/* Clean notebook rich-text content typography strictly snapped to 28px rules */
+.notebook-editable {
+  --nb-line-h: 28px;
+  --nb-text-lh: 28px;
+  --nb-h1-lh: 28px;
+  --nb-h2-lh: 28px;
+  --nb-h3-lh: 28px;
+  outline: none;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  box-sizing: border-box;
+  line-height: var(--nb-text-lh);
+  caret-color: #1d4ed8;
+}
+
+.notebook-editable:empty::before {
+  content: attr(data-placeholder);
+  color: rgba(100, 116, 139, 0.55);
+  pointer-events: none;
+  display: block;
+  line-height: var(--nb-line-h);
+}
+
+.notebook-editable h1 {
+  font-size: 1.48em;
+  font-weight: 700;
+  line-height: var(--nb-h1-lh);
+  min-height: var(--nb-h1-lh);
+  margin: 0;
+  color: #0f172a;
+}
+
+.notebook-editable h2 {
+  font-size: 1.25em;
+  font-weight: 700;
+  line-height: var(--nb-h2-lh);
+  min-height: var(--nb-h2-lh);
+  margin: 0;
+  color: #1e293b;
+}
+
+.notebook-editable h3 {
+  font-size: 1.1em;
+  font-weight: 600;
+  line-height: var(--nb-h3-lh);
+  min-height: var(--nb-h3-lh);
+  margin: 0;
+  color: #334155;
+}
+
+.notebook-editable p,
+.notebook-editable div {
+  margin: 0;
+  min-height: var(--nb-line-h);
+  line-height: var(--nb-text-lh);
+}
+
+.notebook-editable ul {
+  list-style-type: disc;
+  padding-left: 1.6em;
+  margin: 0;
+}
+
+.notebook-editable ol {
+  list-style-type: decimal;
+  padding-left: 1.6em;
+  margin: 0;
+}
+
+.notebook-editable li {
+  margin: 0;
+  min-height: var(--nb-line-h);
+  line-height: var(--nb-text-lh);
+}
+
+.notebook-editable blockquote {
+  margin: 0;
+  padding: 0 12px;
+  min-height: var(--nb-line-h);
+  line-height: var(--nb-text-lh);
+  font-style: italic;
+  color: #334155;
+  border-left: 3px solid rgba(59, 130, 246, 0.45);
+  background-color: rgba(241, 245, 249, 0.55);
+}
+
+.notebook-editable hr {
+  border: 0;
+  border-top: 1px solid #94a3b8;
+  margin: 13px 0 14px 0;
+  height: 0;
+}
+
+.notebook-editable a {
+  color: #1d4ed8;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.notebook-editable table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0;
+  background: rgba(255, 255, 255, 0.94);
+  table-layout: fixed;
+}
+
+.notebook-editable th,
+.notebook-editable td {
+  border: 1px solid #94a3b8;
+  padding: 2px 8px;
+  text-align: left;
+  vertical-align: middle;
+  line-height: 23px;
+  height: 28px;
+  min-width: 48px;
+  box-sizing: border-box;
+  word-break: break-word;
+}
+
+.notebook-editable th {
+  background-color: #f1f5f9;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.notebook-editable img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+  margin: 0;
+  display: block;
+  cursor: pointer;
+  transition: box-shadow 0.15s ease;
+}
+
+.notebook-editable img.nb-img-selected {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.18);
+}
+
+/* Smooth reduced motion respect */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Subtle custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.28);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.45);
+}
+
+/* Linen subtle book cover weave */
+.cover-linen {
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 0),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.08) 0%, rgba(0, 0, 0, 0.14) 100%);
+  background-size: 6px 6px, 100% 100%;
+}
+
+/* Subtle print styling for PDF print fallback */
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}
