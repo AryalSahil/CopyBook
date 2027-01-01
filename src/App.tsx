@@ -14,6 +14,7 @@ import {
   Settings,
   X,
 } from 'lucide-react';
+import { SpeedInsights } from '@vercel/speed-insights/react';
 import { auth } from './lib/firebase';
 import {
   createNotebook,
@@ -70,6 +71,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <CopyBookApp />
+      <SpeedInsights />
     </ErrorBoundary>
   );
 }
