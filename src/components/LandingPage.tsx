@@ -16,6 +16,8 @@ import {
   X,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
+import { ThemeToggle } from './ThemeToggle';
+import { AppSettings } from '../types/notebook';
 
 const MOBILE_DESK_IMG = '/src/assets/images/landing_student_mobile_1798823425710.jpg';
 const PDF_EXPORT_IMG = '/src/assets/images/landing_pdf_export_1798823426033.jpg';
@@ -23,6 +25,7 @@ const HERO_DESK_IMG = '/src/assets/images/hero_copybook_desk_1798822073492.jpg';
 
 interface Props {
   isAuthenticated: boolean;
+  appSettings?: AppSettings | null;
   onGetStarted: () => void;
   onLogin: () => void;
   onOpenDashboard: () => void;
@@ -176,6 +179,7 @@ const FAQS = [
 
 export const LandingPage: React.FC<Props> = ({
   isAuthenticated,
+  appSettings,
   onGetStarted,
   onLogin,
   onOpenDashboard,
@@ -190,6 +194,11 @@ export const LandingPage: React.FC<Props> = ({
 
   return (
     <div id="home" className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B0F14] text-slate-900 dark:text-slate-100 overflow-x-clip">
+      {appSettings?.landingAnnouncement?.trim() && (
+        <div className="bg-[#1E3A5F] text-white text-xs sm:text-[13px] font-medium px-4 py-2 text-center">
+          {appSettings.landingAnnouncement}
+        </div>
+      )}
       {/* Top Bar Contract: Single-line Wordmark — 4 concise links — primary CTA */}
       <header className="sticky top-0 z-40 h-16 bg-white/90 dark:bg-[#0F141B]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80">
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
@@ -218,7 +227,8 @@ export const LandingPage: React.FC<Props> = ({
             </a>
           </nav>
 
-          <div className="hidden md:flex items-center gap-3 shrink-0">
+          <div className="hidden md:flex items-center gap-2.5 shrink-0">
+            <ThemeToggle variant="icon" />
             {isAuthenticated ? (
               <button
                 type="button"
@@ -247,14 +257,17 @@ export const LandingPage: React.FC<Props> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => setMobileNavOpen((v) => !v)}
-            aria-label="Toggle navigation menu"
-            className="md:hidden w-10 h-10 rounded-lg flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
-          >
-            {mobileNavOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
+          <div className="md:hidden flex items-center gap-2 shrink-0">
+            <ThemeToggle variant="icon" />
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen((v) => !v)}
+              aria-label="Toggle navigation menu"
+              className="w-10 h-10 rounded-lg flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+            >
+              {mobileNavOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+          </div>
         </div>
 
         {/* Mobile Nav Drawer */}
@@ -311,6 +324,12 @@ export const LandingPage: React.FC<Props> = ({
                   </button>
                 </>
               )}
+              <div className="pt-1">
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1.5">
+                  Appearance
+                </div>
+                <ThemeToggle variant="segmented" className="w-full justify-between" />
+              </div>
               <PWAInstallButton variant="outline" label="Install CopyBook App" className="w-full h-10" />
             </div>
           </div>

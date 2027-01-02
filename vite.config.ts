@@ -10,6 +10,30 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'disable-vite-client-ws',
+        apply: 'serve' as const,
+        enforce: 'post' as const,
+        transform(code: string, id: string) {
+          const cleanId = id.split('?')[0].replace(/\\/g, '/');
+          if (cleanId.endsWith('/vite/dist/client/client.mjs')) {
+            let next = code;
+            const connectTarget = 'transport.connect(createHMRHandler(handleMessage));';
+            if (next.includes(connectTarget)) {
+              next = next.replace(connectTarget, '/* HMR WebSocket disabled */');
+            }
+            const sendTarget =
+              'send(payload) {\n\t\tthis.transport.send(payload).catch((err) => {\n\t\t\tthis.logger.error(err);\n\t\t});\n\t}';
+            if (next.includes(sendTarget)) {
+              next = next.replace(sendTarget, 'send(_payload) {}');
+            }
+            if (next !== code) {
+              return { code: next, map: null };
+            }
+          }
+          return null;
+        },
+      },
       VitePWA({
         registerType: 'prompt',
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'offline.html'],
@@ -48,6 +72,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,webp,woff,woff2}'],
           navigateFallback: '/index.html',
           // Never intercept Firebase Auth handlers or server API endpoints in the SW cache
@@ -91,9 +116,7 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
-          navigateFallback: 'index.html',
+          enabled: false,
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like

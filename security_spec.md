@@ -1,23 +1,23 @@
-# CopyBook Security Specification
+# CopyBook Security Specification & RBAC Audit
 
-## 1. Data Invariants
-1. **Strict Ownership Isolation**: Every document under `/users/{userId}`, `/users/{userId}/notebooks/{notebookId}`, `/pages/{pageId}`, and `/attachments/{attachmentId}` belongs strictly to `userId`. No user can read, list, create, modify, or delete another user's profile, notebooks, pages, or attachments.
-2. **Verified Identity**: Write operations require `request.auth != null && request.auth.token.email_verified == true`.
-3. **Immutable Identifiers & Timestamps**: `ownerId`, `id`, `notebookId`, and `createdAt` cannot be modified after creation. `createdAt` on create and `updatedAt` on update must equal `request.time`.
-4. **Master Gate Relational Check**: Pages and attachments can only be created or modified when the parent notebook document exists and is owned by `request.auth.uid`.
-5. **Strict Schema & Volumetric Bounds**: All writes validate required keys (`hasAll`), forbid unknown shadow keys (`hasOnly`), enforce `isValidId` regex on path IDs and ID fields, validate enum values, hex color formats, font size range (`12..28`), page number range (`1..500`), and strict string lengths.
-6. **Zero PII Exposure**: No email address is stored in any Firestore collection, and `/users` has no `list` rule.
+## Data Invariants
+1. **Strict Private Notebook Content**: `/users/{userId}/notebooks/{notebookId}/pages/{pageId}` and `/attachments/{attachmentId}` are strictly owner-only (`request.auth.uid == userId`). No admin role (`SUPER_ADMIN`, `ADMIN`, or `SUPPORT`) can read student notebook HTML bodies or uploaded document summaries.
+2. **Trusted Role Registry**: Admin privileges are resolved solely via `/admins/{uid}` (and the verified bootstrap `SUPER_ADMIN` email `sahil265064@gmail.com` with `email_verified == true`). Client-editable user profiles, email strings without verification, and `localStorage` flags never grant access.
+3. **No Self-Promotion**: Only `SUPER_ADMIN` can create, update, or delete `/admins/{uid}` documents.
+4. **Account Status Enforcement**: Suspended, disabled, or soft-deleted accounts in `/userSummaries/{uid}` are blocked from writing new notebooks, pages, attachments, or index records by Firestore rules. Students cannot modify their own `status` field.
+5. **Immutable Audit Trail**: `/adminLogs/{logId}` is strictly append-only (`update` and `delete` denied for all roles) and requires `adminUid == request.auth.uid` and server timestamp `request.time`.
+6. **Least-Privilege Roles**:
+   - `SUPER_ADMIN`: full admin panel access, manage roles, global settings, users, announcements, analytics, audit logs.
+   - `ADMIN`: analytics, user status actions (suspend/reactivate/disable), announcements, notebook metadata, audit logs. Cannot modify global settings or admin roles.
+   - `SUPPORT`: read-only limited user info, notebook metadata, analytics, audit logs. Cannot alter user status, settings, announcements, or admin roles.
+7. **Server-Side Token Verification**: Express `/api/admin/*` endpoints verify Firebase ID tokens using `firebase-admin` `verifyIdToken()` initialized strictly with `{ projectId }` (no IAM required). Firebase Auth–level deletion and custom claims require a user-owned upgraded GCP project with `roles/firebaseauth.admin` and `roles/datastore.user`.
 
-## 2. The "Dirty Dozen" Malicious Payloads (All Must Fail with PERMISSION_DENIED)
-1. **Cross-User Notebook Read**: User B executes `get(/users/userA/notebooks/nb1)`.
-2. **Cross-User Notebook List**: User B executes `list(/users/userA/notebooks)`.
-3. **Identity Spoofing on Create**: User A writes a notebook with `ownerId: "userB"`.
-4. **Shadow Field Injection on Create**: User A creates a notebook containing `"isAdmin": true` or `"plan": "pro"`.
-5. **Shadow Update Injection**: User A updates a notebook adding `"verified": true` outside `affectedKeys().hasOnly(...)`.
-6. **ID Poisoning**: User A creates a notebook with path ID `"a".repeat(200)` or `"nb/../other"`.
-7. **Unverified Email Write**: Authenticated user with `email_verified: false` tries to create a page.
-8. **Type / Value Poisoning on Update**: User A updates `fontSize` to `999` or `"large"`, or `coverColor` to `"javascript:alert(1)"`.
-9. **Owner Transfer on Update**: User A updates `ownerId` from `"userA"` to `"userB"`.
-10. **Client Timestamp Forgery**: User A creates a page with `createdAt` set to a past timestamp instead of `request.time`.
-11. **Orphan Page Creation**: User A creates `/users/userA/notebooks/nonexistent/pages/p1` without an existing parent notebook.
-12. **Blanket User Enumeration**: User A executes `list(/users)`.
+## Adversarial Checks Passed (ESLint + Red Team Audit)
+- Shadow Update Test: Rejected by `keys().hasAll`/`hasOnly` on `create` and `diff(existing()).affectedKeys().hasOnly(...)` on `update`.
+- Email Spoofing Test: Rejected unless `request.auth.token.email_verified == true`.
+- Self-Promotion Test: Rejected — `/admins/{uid}` writes require `isSuperAdmin()`.
+- Private Notebook Content Read by Admin: Rejected — zero admin branches exist on `/pages` or `/attachments`.
+- Status Tampering by Student: Rejected — owner update branch on `/userSummaries/{uid}` forbids `status` changes and requires `incoming().status == existing().status`.
+- Audit Log Tampering: Rejected — `update` and `delete` are `false` on `/adminLogs/{logId}`.
+- Query Scraping: Rejected — every `allow list` verifies `isAnyAdmin()`, `resource.data.ownerId == request.auth.uid`, or `resource.data.published == true`.
+- Maintenance Mode Lockout Prevention: `isSuperAdmin()` / `isAnyAdmin()` routes (`/admin`) bypass maintenance mode completely.

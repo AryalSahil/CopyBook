@@ -20,10 +20,16 @@ import {
   Notebook,
   NotebookPage,
   NotebookTemplate,
+  PaperAppearance,
   PaperSize,
   ThemePreference,
   UserProfile,
 } from '../types/notebook';
+import {
+  recordDailyEvent,
+  removeNotebookIndex,
+  syncNotebookIndex,
+} from './adminService';
 import {
   cacheNotebooksForUser,
   cachePagesForNotebook,
@@ -178,6 +184,7 @@ export async function updateUserProfile(
     semester: string;
     academicYear: string;
     theme: ThemePreference;
+    paperAppearance: PaperAppearance;
     defaultTemplate: NotebookTemplate;
     defaultFontFamily: string;
     defaultFontSize: number;
@@ -198,6 +205,7 @@ export async function updateUserProfile(
     if (updates.semester !== undefined) payload.semester = clampStr(updates.semester, 60);
     if (updates.academicYear !== undefined) payload.academicYear = clampStr(updates.academicYear, 40);
     if (updates.theme !== undefined) payload.theme = updates.theme;
+    if (updates.paperAppearance !== undefined) payload.paperAppearance = updates.paperAppearance;
     if (updates.defaultTemplate !== undefined) payload.defaultTemplate = updates.defaultTemplate;
     if (updates.defaultFontFamily !== undefined) {
       payload.defaultFontFamily = clampStr(updates.defaultFontFamily, 80);
@@ -337,8 +345,17 @@ export async function createNotebook(
     });
 
     const now = new Date();
+    const createdNotebook: Notebook = {
+      ...notebookData,
+      createdAt: now,
+      updatedAt: now,
+      lastOpenedAt: now,
+    };
+    if (auth.currentUser) {
+      void syncNotebookIndex(auth.currentUser, createdNotebook, true);
+    }
     return {
-      notebook: { ...notebookData, createdAt: now, updatedAt: now, lastOpenedAt: now },
+      notebook: createdNotebook,
       initialPage: { ...pageData, createdAt: now, updatedAt: now },
     };
   } catch (err) {
@@ -521,6 +538,7 @@ export async function deleteNotebookAndPages(uid: string, notebookId: string): P
 
     await deleteDoc(doc(db, nbPath));
     void removeCachedNotebook(uid, notebookId);
+    void removeNotebookIndex(notebookId);
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, nbPath);
   }
@@ -588,6 +606,7 @@ export async function createPageDoc(
       updatedAt: serverTimestamp(),
     });
     const now = new Date();
+    void recordDailyEvent('pageAdded');
     return { ...payload, createdAt: now, updatedAt: now };
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);

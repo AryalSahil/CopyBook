@@ -74,6 +74,8 @@ import { ImageInsertModal } from './ImageInsertModal';
 import { DocumentAnalyzerDrawer } from './DocumentAnalyzerDrawer';
 import { PdfExportModal } from './PdfExportModal';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
+import { useTheme } from '../hooks/useTheme';
+import { PaperAppearanceMenu, ThemeToggle } from './ThemeToggle';
 
 interface Props {
   uid: string;
@@ -203,6 +205,8 @@ export const NotebookEditor: React.FC<Props> = ({
   onNotebookUpdated,
   onEditNotebookDetails,
 }) => {
+  const { resolvedPaperMode } = useTheme();
+  const isDarkPaper = resolvedPaperMode === 'dark';
   const [pages, setPages] = useState<NotebookPage[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -1510,6 +1514,9 @@ export const NotebookEditor: React.FC<Props> = ({
             )}
           </div>
 
+          <PaperAppearanceMenu />
+          <ThemeToggle variant="icon" />
+
           <button
             type="button"
             onClick={() => onEditNotebookDetails(notebook)}
@@ -1990,7 +1997,7 @@ export const NotebookEditor: React.FC<Props> = ({
                       fontFamily,
                       fontSize: `${fontSize}px`,
                     }}
-                    className={`paper-sheet rounded-[3px] flex flex-col transition-shadow ${
+                    className={`paper-sheet ${isDarkPaper ? 'paper-dark' : ''} rounded-[3px] flex flex-col transition-shadow ${
                       isCurrent ? 'ring-2 ring-blue-500/25' : ''
                     }`}
                   >
@@ -2003,23 +2010,41 @@ export const NotebookEditor: React.FC<Props> = ({
                       }}
                       className={`shrink-0 flex items-end justify-between pb-2.5 relative ${
                         notebook.template === 'ruled'
-                          ? 'border-b-[3px] border-double border-red-400/80'
+                          ? isDarkPaper
+                            ? 'border-b-[3px] border-double border-red-400/75'
+                            : 'border-b-[3px] border-double border-red-400/80'
                           : notebook.template === 'cornell'
-                          ? 'border-b border-slate-400/75'
+                          ? isDarkPaper
+                            ? 'border-b border-slate-500/75'
+                            : 'border-b border-slate-400/75'
+                          : isDarkPaper
+                          ? 'border-b border-slate-700/80'
                           : 'border-b border-slate-200/75'
                       }`}
                     >
-                      <div className="text-xs font-medium text-slate-500 truncate max-w-[65%]">
+                      <div
+                        className={`text-xs font-medium truncate max-w-[65%] ${
+                          isDarkPaper ? 'text-slate-300' : 'text-slate-500'
+                        }`}
+                      >
                         {notebook.subject} — {notebook.title}
                       </div>
-                      <div className="flex items-center gap-2 text-xs text-slate-500">
+                      <div
+                        className={`flex items-center gap-2 text-xs ${
+                          isDarkPaper ? 'text-slate-300' : 'text-slate-500'
+                        }`}
+                      >
                         <span className="shrink-0">Date:</span>
                         <input
                           type="text"
                           value={pg.headerDate || ''}
                           onChange={(e) => handleDateChange(pg.id, e.target.value)}
                           placeholder="___/___/____"
-                          className="w-28 bg-transparent border-b border-slate-300 text-xs text-slate-700 font-mono-num focus:outline-none focus:border-blue-600 text-right"
+                          className={`w-28 bg-transparent border-b text-xs font-mono-num focus:outline-none focus:border-blue-500 text-right ${
+                            isDarkPaper
+                              ? 'border-slate-500 text-slate-100 placeholder:text-slate-500'
+                              : 'border-slate-300 text-slate-700'
+                          }`}
                         />
                       </div>
                     </div>
@@ -2040,9 +2065,15 @@ export const NotebookEditor: React.FC<Props> = ({
                           {/* Cue Column */}
                           <div
                             style={{ width: '27%' }}
-                            className="border-r-[1.5px] border-red-400/70 px-4 pt-2 flex flex-col min-h-0"
+                            className={`border-r-[1.5px] px-4 pt-2 flex flex-col min-h-0 ${
+                              isDarkPaper ? 'border-red-400/75' : 'border-red-400/70'
+                            }`}
                           >
-                            <span className="text-[10px] font-bold tracking-wider uppercase text-slate-400 mb-1 shrink-0 select-none">
+                            <span
+                              className={`text-[10px] font-bold tracking-wider uppercase mb-1 shrink-0 select-none ${
+                                isDarkPaper ? 'text-slate-400' : 'text-slate-400'
+                              }`}
+                            >
                               Cues &amp; Questions
                             </span>
                             <div
@@ -2055,7 +2086,9 @@ export const NotebookEditor: React.FC<Props> = ({
                               onInput={() => handleFieldInput(pg.id, idx, 'cueHtml')}
                               onBlur={() => void persistPage(pg.id)}
                               style={{ fontSize: `${Math.max(12, fontSize - 1)}px`, lineHeight: '28px' }}
-                              className="notebook-editable flex-1 overflow-hidden text-slate-700"
+                              className={`notebook-editable flex-1 overflow-hidden ${
+                                isDarkPaper ? 'text-slate-200' : 'text-slate-700'
+                              }`}
                             />
                           </div>
 
@@ -2084,7 +2117,9 @@ export const NotebookEditor: React.FC<Props> = ({
                               onKeyUp={refreshToolbarState}
                               onBlur={() => void persistPage(pg.id)}
                               style={{ ...editableTypographyVars, height: layout.bodyHeightPx }}
-                              className="notebook-editable overflow-hidden text-slate-900"
+                              className={`notebook-editable overflow-hidden ${
+                                isDarkPaper ? 'text-slate-100' : 'text-slate-900'
+                              }`}
                             />
                           </div>
                         </div>
@@ -2092,7 +2127,11 @@ export const NotebookEditor: React.FC<Props> = ({
                         {/* Bottom Summary Zone */}
                         <div
                           style={{ height: layout.summaryHPx }}
-                          className="shrink-0 border-t border-slate-400/75 px-6 py-3 flex flex-col bg-slate-50/40"
+                          className={`shrink-0 border-t px-6 py-3 flex flex-col ${
+                            isDarkPaper
+                              ? 'border-slate-500/75 bg-slate-900/35'
+                              : 'border-slate-400/75 bg-slate-50/40'
+                          }`}
                         >
                           <span className="text-[10px] font-bold tracking-wider uppercase text-slate-400 mb-1 shrink-0 select-none">
                             Summary
@@ -2107,7 +2146,9 @@ export const NotebookEditor: React.FC<Props> = ({
                             onInput={() => handleFieldInput(pg.id, idx, 'summaryHtml')}
                             onBlur={() => void persistPage(pg.id)}
                             style={{ fontSize: `${Math.max(12, fontSize - 1)}px`, lineHeight: '22px' }}
-                            className="notebook-editable flex-1 overflow-hidden text-slate-800"
+                            className={`notebook-editable flex-1 overflow-hidden ${
+                              isDarkPaper ? 'text-slate-200' : 'text-slate-800'
+                            }`}
                           />
                         </div>
                       </div>
@@ -2145,7 +2186,9 @@ export const NotebookEditor: React.FC<Props> = ({
                           onKeyUp={refreshToolbarState}
                           onBlur={() => void persistPage(pg.id)}
                           style={{ ...editableTypographyVars, height: layout.bodyHeightPx }}
-                          className="notebook-editable overflow-hidden text-slate-900"
+                          className={`notebook-editable overflow-hidden ${
+                            isDarkPaper ? 'text-slate-100' : 'text-slate-900'
+                          }`}
                         />
                       </div>
                     )}
@@ -2153,10 +2196,16 @@ export const NotebookEditor: React.FC<Props> = ({
                     {/* Sheet Footer */}
                     <div
                       style={{ height: layout.footerHPx }}
-                      className="shrink-0 px-8 flex items-center justify-between text-xs text-slate-400 select-none"
+                      className={`shrink-0 px-8 flex items-center justify-between text-xs select-none ${
+                        isDarkPaper ? 'text-slate-400' : 'text-slate-400'
+                      }`}
                     >
                       <span className="font-mono-num">{notebook.paperSize}</span>
-                      <span className="font-mono-num font-medium text-slate-500">
+                      <span
+                        className={`font-mono-num font-medium ${
+                          isDarkPaper ? 'text-slate-300' : 'text-slate-500'
+                        }`}
+                      >
                         Page {pg.pageNumber} of {pages.length}
                       </span>
                       {pages.length > 1 ? (
@@ -2164,7 +2213,7 @@ export const NotebookEditor: React.FC<Props> = ({
                           type="button"
                           onClick={() => setPageToDelete(pg)}
                           title={`Delete page ${pg.pageNumber}`}
-                          className="inline-flex items-center gap-1 text-slate-400 hover:text-red-600 transition-colors"
+                          className="inline-flex items-center gap-1 text-slate-400 hover:text-red-500 transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -2339,8 +2388,10 @@ export const NotebookEditor: React.FC<Props> = ({
 
       <PdfExportModal
         open={showPdfModal}
+        uid={uid}
         notebook={notebook}
         pages={pages}
+        defaultPaperStyle={resolvedPaperMode}
         onClose={() => setShowPdfModal(false)}
       />
 

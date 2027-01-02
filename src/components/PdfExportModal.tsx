@@ -2,11 +2,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Download, FileDown, Loader2, Printer, X } from 'lucide-react';
 import { Notebook, NotebookPage } from '../types/notebook';
 import { generateNotebookPdf } from '../lib/pdfExporter';
+import { recordPdfExportForUser } from '../lib/adminService';
 
 interface Props {
   open: boolean;
+  uid?: string;
   notebook: Notebook;
   pages: NotebookPage[];
+  defaultPaperStyle?: 'white' | 'dark';
   onClose: () => void;
 }
 
@@ -33,12 +36,20 @@ function parseCustomRange(expr: string, maxPage: number): number[] {
   return Array.from(result).sort((a, b) => a - b);
 }
 
-export const PdfExportModal: React.FC<Props> = ({ open, notebook, pages, onClose }) => {
+export const PdfExportModal: React.FC<Props> = ({
+  open,
+  uid,
+  notebook,
+  pages,
+  defaultPaperStyle = 'white',
+  onClose,
+}) => {
   const [rangeMode, setRangeMode] = useState<RangeMode>('all');
   const [selectedSet, setSelectedSet] = useState<number[]>([]);
   const [customExpr, setCustomExpr] = useState('');
   const [includeCover, setIncludeCover] = useState(notebook.includeCover);
   const [includePageNumbers, setIncludePageNumbers] = useState(true);
+  const [paperStyle, setPaperStyle] = useState<'white' | 'dark'>(defaultPaperStyle);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [fileName, setFileName] = useState('CopyBook.pdf');
   const [blob, setBlob] = useState<Blob | null>(null);
@@ -48,11 +59,12 @@ export const PdfExportModal: React.FC<Props> = ({ open, notebook, pages, onClose
   useEffect(() => {
     if (!open) return;
     setIncludeCover(notebook.includeCover);
+    setPaperStyle(defaultPaperStyle);
     setRangeMode('all');
     setSelectedSet(pages.map((p) => p.pageNumber));
     setCustomExpr(pages.length > 1 ? `1-${pages.length}` : '1');
     setError(null);
-  }, [open, notebook.includeCover, pages]);
+  }, [open, notebook.includeCover, pages, defaultPaperStyle]);
 
   const effectivePages = useMemo(() => {
     if (rangeMode === 'all') return pages.map((p) => p.pageNumber);
@@ -80,6 +92,7 @@ export const PdfExportModal: React.FC<Props> = ({ open, notebook, pages, onClose
           selectedPageNumbers: effectivePages,
           includeCover,
           includePageNumbers,
+          paperStyle,
         });
         if (cancelled) {
           URL.revokeObjectURL(res.url);
@@ -108,7 +121,7 @@ export const PdfExportModal: React.FC<Props> = ({ open, notebook, pages, onClose
         // Keep active URL until replaced or unmounted
       }
     };
-  }, [open, notebook, pages, effectivePages, includeCover, includePageNumbers]);
+  }, [open, notebook, pages, effectivePages, includeCover, includePageNumbers, paperStyle]);
 
   useEffect(() => {
     return () => {
@@ -134,6 +147,9 @@ export const PdfExportModal: React.FC<Props> = ({ open, notebook, pages, onClose
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (uid) {
+      void recordPdfExportForUser(uid);
+    }
   };
 
   const handlePrint = () => {
@@ -271,6 +287,36 @@ export const PdfExportModal: React.FC<Props> = ({ open, notebook, pages, onClose
             )}
 
             <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+                  Paper style
+                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPaperStyle('white')}
+                    className={`px-2.5 py-2 rounded-lg border text-xs font-medium transition-colors ${
+                      paperStyle === 'white'
+                        ? 'border-[#1E3A5F] bg-blue-50/70 dark:bg-blue-950/30 dark:border-blue-500 text-[#1E3A5F] dark:text-blue-300'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                    }`}
+                  >
+                    Classic White
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaperStyle('dark')}
+                    className={`px-2.5 py-2 rounded-lg border text-xs font-medium transition-colors ${
+                      paperStyle === 'dark'
+                        ? 'border-[#1E3A5F] bg-blue-50/70 dark:bg-blue-950/30 dark:border-blue-500 text-[#1E3A5F] dark:text-blue-300'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                    }`}
+                  >
+                    Dark Paper
+                  </button>
+                </div>
+              </div>
+
               <label className="flex items-center justify-between gap-3 cursor-pointer text-xs font-medium text-slate-700 dark:text-slate-300">
                 <span>Include notebook cover page</span>
                 <input

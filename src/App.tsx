@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signOut, User } from 'firebase/auth';
 import {
   Archive,
@@ -8,10 +8,14 @@ import {
   Library,
   Loader2,
   LogOut,
+  Megaphone,
   Menu,
   Plus,
   Search,
   Settings,
+  Shield,
+  ShieldAlert,
+  Wrench,
   X,
 } from 'lucide-react';
 import { auth } from './lib/firebase';
@@ -28,14 +32,28 @@ import {
   updateNotebookMetadata,
   updateUserProfile,
 } from './lib/notebookService';
+import {
+  AdminAccessInfo,
+  DEFAULT_APP_SETTINGS,
+  fetchAppSettings,
+  fetchPublishedAnnouncements,
+  resolveAdminAccess,
+  syncNotebookIndex,
+  syncUserSummaryOnSession,
+} from './lib/adminService';
 import { clearUserOfflineCache, listPendingOpsForUser } from './lib/offlineStore';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { useTheme } from './hooks/useTheme';
 import {
+  Announcement,
+  AppSettings,
   CoverStyle,
   Notebook,
   NotebookTemplate,
+  PaperAppearance,
   PaperSize,
   ThemePreference,
+  UserAccountStatus,
   UserProfile,
 } from './types/notebook';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -48,23 +66,16 @@ import { NotebookEditor } from './components/NotebookEditor';
 import { SettingsView } from './components/SettingsView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { PWAStatusBanner } from './components/PWAStatusBanner';
+import { ThemeToggle } from './components/ThemeToggle';
+
+const AdminPanel = lazy(() =>
+  import('./components/admin/AdminPanel').then((m) => ({ default: m.AdminPanel }))
+);
 
 const EMPTY_SHELF_IMG = '/src/assets/images/study_desk_editorial_1798822074908.jpg';
 
 type NavTab = 'dashboard' | 'all' | 'recent' | 'archived' | 'settings';
 type SortKey = 'modified' | 'created' | 'name';
-
-function applyTheme(theme: ThemePreference) {
-  const root = document.documentElement;
-  if (theme === 'dark') {
-    root.classList.add('dark');
-  } else if (theme === 'light') {
-    root.classList.remove('dark');
-  } else {
-    const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
-    root.classList.toggle('dark', Boolean(prefersDark));
-  }
-}
 
 export default function App() {
   return (
@@ -75,12 +86,34 @@ export default function App() {
 }
 
 function CopyBookApp() {
+  const { hydrateThemeFromProfile, registerProfileSync } = useTheme();
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [unauthScreen, setUnauthScreen] = useState<'landing' | 'login' | 'signup'>('landing');
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const isOnline = useOnlineStatus();
+
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.location.pathname.startsWith('/admin') : false
+  );
+  const [adminAccess, setAdminAccess] = useState<AdminAccessInfo>({
+    isAdmin: false,
+    role: null,
+    verifiedByServer: false,
+  });
+  const [loadingAdminAccess, setLoadingAdminAccess] = useState(false);
+  const [accountStatus, setAccountStatus] = useState<UserAccountStatus>('active');
+  const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [dismissedAnnIds, setDismissedAnnIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('copybook_dismissed_announcements');
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
 
   const [notebooks, setNotebooks] = useState<Notebook[]>([]);
   const [loadingBooks, setLoadingBooks] = useState(false);
@@ -99,10 +132,33 @@ function CopyBookApp() {
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  const navigateTo = useCallback((path: string) => {
+    if (typeof window !== 'undefined' && window.location.pathname !== path) {
+      window.history.pushState({}, '', path);
+    }
+    setIsAdminRoute(path.startsWith('/admin'));
+    if (path.startsWith('/admin')) {
+      setActiveNotebook(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setIsAdminRoute(window.location.pathname.startsWith('/admin'));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
   };
+
+  // Load public app settings on initial boot
+  useEffect(() => {
+    void fetchAppSettings().then(setAppSettings);
+  }, []);
 
   // Auth listener
   useEffect(() => {
@@ -113,35 +169,80 @@ function CopyBookApp() {
         setProfile(null);
         setNotebooks([]);
         setActiveNotebook(null);
-        applyTheme('light');
+        setAccountStatus('active');
+        setAnnouncements([]);
+        setAdminAccess({ isAdmin: false, role: null, verifiedByServer: false });
+        setLoadingAdminAccess(false);
       }
     });
     return unsub;
   }, []);
 
-  // Load profile + notebooks once signed in
-  const loadWorkspace = useCallback(async (fbUser: User) => {
-    setLoadingBooks(true);
-    setBooksError(null);
-    try {
-      const [prof, books] = await Promise.all([
-        ensureUserProfile(fbUser.uid, {
-          displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Student',
-          photoUrl: fbUser.photoURL,
-        }),
-        listNotebooks(fbUser.uid),
-      ]);
-      setProfile(prof);
-      applyTheme(prof.theme || 'light');
-      setNotebooks(books);
-    } catch (err) {
-      setBooksError(
-        err instanceof Error ? err.message : 'Unable to load your notebooks right now.'
-      );
-    } finally {
-      setLoadingBooks(false);
+  // Register live theme/paper persistence sync to Firestore for authenticated users
+  useEffect(() => {
+    if (!user) {
+      registerProfileSync(null);
+      return;
     }
-  }, []);
+    registerProfileSync((updates) => {
+      void updateUserProfile(user.uid, updates).catch(() => undefined);
+      setProfile((prev) => (prev ? { ...prev, ...updates } : prev));
+    });
+    return () => registerProfileSync(null);
+  }, [user, registerProfileSync]);
+
+  // Resolve RBAC admin access whenever signed-in user changes
+  useEffect(() => {
+    if (!authReady || !user) return;
+    let active = true;
+    setLoadingAdminAccess(true);
+    void resolveAdminAccess(user).then((res) => {
+      if (active) {
+        setAdminAccess(res);
+        setLoadingAdminAccess(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [authReady, user]);
+
+  // Load profile + notebooks once signed in
+  const loadWorkspace = useCallback(
+    async (fbUser: User) => {
+      setLoadingBooks(true);
+      setBooksError(null);
+      try {
+        const [prof, books, pubAnnouncements] = await Promise.all([
+          ensureUserProfile(fbUser.uid, {
+            displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Student',
+            photoUrl: fbUser.photoURL,
+          }),
+          listNotebooks(fbUser.uid),
+          fetchPublishedAnnouncements(),
+        ]);
+        setProfile(prof);
+        hydrateThemeFromProfile(prof.theme, prof.paperAppearance);
+        setNotebooks(books);
+        setAnnouncements(pubAnnouncements);
+
+        const status = await syncUserSummaryOnSession(fbUser, prof, books);
+        setAccountStatus(status);
+
+        // Best-effort metadata index backfill (never copies notebook content)
+        if (books.length > 0 && fbUser.emailVerified) {
+          void Promise.all(books.map((bk) => syncNotebookIndex(fbUser, bk, false)));
+        }
+      } catch (err) {
+        setBooksError(
+          err instanceof Error ? err.message : 'Unable to load your notebooks right now.'
+        );
+      } finally {
+        setLoadingBooks(false);
+      }
+    },
+    [hydrateThemeFromProfile]
+  );
 
   useEffect(() => {
     if (!authReady || !user) return;
@@ -269,11 +370,13 @@ function CopyBookApp() {
       if (activeNotebook?.id === updated.id) {
         setActiveNotebook(updated);
       }
+      void syncNotebookIndex(user, updated, false);
       showToast('Notebook updated');
     } else {
       const { notebook } = await createNotebook(user.uid, data);
       setNotebooks((prev) => [notebook, ...prev]);
       setActiveNotebook(notebook);
+      void syncNotebookIndex(user, notebook, true);
       showToast('New copy created');
     }
   };
@@ -283,6 +386,7 @@ function CopyBookApp() {
     try {
       const copy = await duplicateNotebook(user.uid, nb);
       setNotebooks((prev) => [copy, ...prev]);
+      void syncNotebookIndex(user, copy, true);
       showToast(`Duplicated "${nb.title}"`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to duplicate copy.');
@@ -294,11 +398,11 @@ function CopyBookApp() {
     const nextArchived = !nb.archived;
     try {
       await updateNotebookMetadata(user.uid, nb.id, { archived: nextArchived });
+      const updated = { ...nb, archived: nextArchived, updatedAt: new Date() };
       setNotebooks((prev) =>
-        prev.map((item) =>
-          item.id === nb.id ? { ...item, archived: nextArchived, updatedAt: new Date() } : item
-        )
+        prev.map((item) => (item.id === nb.id ? updated : item))
       );
+      void syncNotebookIndex(user, updated, false);
       showToast(nextArchived ? 'Moved to Archive' : 'Restored to library');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to update copy.');
@@ -327,6 +431,7 @@ function CopyBookApp() {
     semester: string;
     academicYear: string;
     theme: ThemePreference;
+    paperAppearance: PaperAppearance;
     defaultTemplate: NotebookTemplate;
     defaultFontFamily: string;
     defaultFontSize: number;
@@ -334,7 +439,7 @@ function CopyBookApp() {
   }) => {
     if (!user) return;
     await updateUserProfile(user.uid, updates);
-    applyTheme(updates.theme);
+    hydrateThemeFromProfile(updates.theme, updates.paperAppearance);
     setProfile((prev) =>
       prev
         ? { ...prev, ...updates }
@@ -343,12 +448,25 @@ function CopyBookApp() {
     showToast('Preferences saved');
   };
 
+  const handleDismissAnnouncement = (id: string) => {
+    setDismissedAnnIds((prev) => {
+      const next = prev.includes(id) ? prev : [...prev, id];
+      try {
+        localStorage.setItem('copybook_dismissed_announcements', JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  };
+
   const handleSignOut = async () => {
     if (user) {
       await clearUserOfflineCache(user.uid);
     }
     await signOut(auth);
     setUnauthScreen('landing');
+    navigateTo('/');
   };
 
   if (!authReady) {
@@ -359,12 +477,39 @@ function CopyBookApp() {
     );
   }
 
+  // Dedicated /admin portal — never blocked by maintenance mode
+  if (isAdminRoute) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen flex items-center justify-center bg-[#F4F5F7] dark:bg-[#0D1117]">
+            <Loader2 className="w-6 h-6 animate-spin text-[#1E3A5F] dark:text-blue-400" />
+          </div>
+        }
+      >
+        <AdminPanel
+          user={user}
+          access={adminAccess}
+          loadingAccess={Boolean(user) && loadingAdminAccess}
+          onBackToApp={() => navigateTo('/')}
+          onSignIn={() => {
+            navigateTo('/');
+            setUnauthScreen('login');
+          }}
+          onSignOut={() => void handleSignOut()}
+          onSettingsUpdated={(next) => setAppSettings(next)}
+        />
+      </Suspense>
+    );
+  }
+
   if (!user) {
     if (unauthScreen === 'landing') {
       return (
         <>
           <LandingPage
             isAuthenticated={false}
+            appSettings={appSettings}
             onGetStarted={() => setUnauthScreen('signup')}
             onLogin={() => setUnauthScreen('login')}
             onOpenDashboard={() => setUnauthScreen('login')}
@@ -377,10 +522,72 @@ function CopyBookApp() {
       <>
         <AuthView
           initialMode={unauthScreen}
+          registrationEnabled={appSettings.registrationEnabled}
+          maintenanceMode={appSettings.maintenanceMode}
           onBackToHome={() => setUnauthScreen('landing')}
         />
         <PWAStatusBanner />
       </>
+    );
+  }
+
+  // Account suspension / disabled block screen (never traps authorized admins)
+  if (accountStatus !== 'active' && !adminAccess.isAdmin) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6 bg-[#F4F5F7] dark:bg-[#0D1117]">
+        <div className="max-w-md w-full bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-5">
+          <div className="w-12 h-12 rounded-xl bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
+              Account {accountStatus === 'suspended' ? 'Suspended' : 'Unavailable'}
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              Your CopyBook account is currently {accountStatus}. Please contact support
+              {appSettings.supportEmail ? ` at ${appSettings.supportEmail}` : ''} if you believe this is a mistake.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            className="h-10 px-5 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-sm font-medium"
+          >
+            Sign Out
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Maintenance mode screen for non-admins (never blocks admins!)
+  if (appSettings.maintenanceMode && !adminAccess.isAdmin) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6 bg-[#F4F5F7] dark:bg-[#0D1117]">
+        <div className="max-w-md w-full bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-5">
+          <div className="w-12 h-12 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto">
+            <Wrench className="w-6 h-6" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
+              Under Maintenance
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              {appSettings.appName || 'CopyBook'} is undergoing brief scheduled maintenance. Your saved notebooks remain safe — please check back shortly.
+            </p>
+          </div>
+          <div className="flex items-center justify-center gap-2.5">
+            <ThemeToggle variant="icon" />
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="h-9 px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
     );
   }
 
@@ -494,8 +701,30 @@ function CopyBookApp() {
         })}
       </nav>
 
-      {/* Sidebar PWA Install Button */}
-      <div className="px-3 pb-2">
+      {/* Admin Panel Link (shown strictly to authorized admins) */}
+      {adminAccess.isAdmin && (
+        <div className="px-3 pb-2">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              navigateTo('/admin');
+            }}
+            className="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium text-[#1E3A5F] dark:text-blue-300 bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/70 dark:border-blue-900/60 hover:bg-blue-100/70 dark:hover:bg-blue-950/50 transition-colors"
+          >
+            <span className="flex items-center gap-2.5">
+              <Shield className="w-4 h-4 shrink-0" />
+              Admin Panel
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* Mobile Drawer Theme Toggle + Sidebar PWA Install Button */}
+      <div className="px-3 pb-2 space-y-2">
+        <div className="lg:hidden">
+          <ThemeToggle variant="segmented" className="w-full justify-between" />
+        </div>
         <PWAInstallButton variant="sidebar" label="Install CopyBook App" />
       </div>
 
@@ -572,17 +801,20 @@ function CopyBookApp() {
               CopyBook
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingNotebook(null);
-              setModalOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#1E3A5F] text-white text-xs font-medium whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            New Copy
-          </button>
+          <div className="flex items-center gap-2">
+            <ThemeToggle variant="icon" />
+            <button
+              type="button"
+              onClick={() => {
+                setEditingNotebook(null);
+                setModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#1E3A5F] text-white text-xs font-medium whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              New Copy
+            </button>
+          </div>
         </header>
 
         <main className="flex-1 pb-20 lg:pb-0">
@@ -637,8 +869,48 @@ function CopyBookApp() {
                     <option value="created">Sort: Date created</option>
                     <option value="name">Sort: Name (A–Z)</option>
                   </select>
+                  <div className="hidden lg:inline-flex shrink-0">
+                    <ThemeToggle variant="icon" />
+                  </div>
                 </div>
               </div>
+
+              {/* Global Banner & Dismissible Admin Announcements */}
+              {appSettings.globalBanner?.trim() && (
+                <div className="px-4 py-3 rounded-xl bg-blue-50 dark:bg-blue-950/35 border border-blue-200/80 dark:border-blue-900/60 text-xs sm:text-sm text-[#1E3A5F] dark:text-blue-200 flex items-start gap-2.5">
+                  <Megaphone className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{appSettings.globalBanner}</span>
+                </div>
+              )}
+              {announcements
+                .filter((a) => !dismissedAnnIds.includes(a.id))
+                .slice(0, 2)
+                .map((ann) => (
+                  <div
+                    key={ann.id}
+                    className="px-4 py-3 rounded-xl bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3"
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Megaphone className="w-4 h-4 text-[#1E3A5F] dark:text-blue-400 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                          {ann.title}
+                        </div>
+                        <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                          {ann.body}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDismissAnnouncement(ann.id)}
+                      aria-label="Dismiss announcement"
+                      className="w-7 h-7 rounded-md flex items-center justify-center text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
 
               {/* Clean Stats Strip on Dashboard */}
               {activeTab === 'dashboard' && (

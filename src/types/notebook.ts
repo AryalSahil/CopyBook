@@ -2,6 +2,10 @@ export type NotebookTemplate = 'ruled' | 'blank' | 'grid' | 'dotted' | 'cornell'
 export type PaperSize = 'A4' | 'Letter' | 'B5';
 export type CoverStyle = 'classic' | 'minimal' | 'academic' | 'banded';
 export type ThemePreference = 'light' | 'dark' | 'system';
+export type PaperAppearance = 'white' | 'dark' | 'follow';
+
+export type AdminRole = 'SUPER_ADMIN' | 'ADMIN' | 'SUPPORT';
+export type UserAccountStatus = 'active' | 'suspended' | 'disabled' | 'deleted';
 
 export interface UserProfile {
   ownerId: string;
@@ -10,6 +14,7 @@ export interface UserProfile {
   semester?: string;
   academicYear?: string;
   theme: ThemePreference;
+  paperAppearance?: PaperAppearance;
   defaultTemplate: NotebookTemplate;
   defaultFontFamily?: string;
   defaultFontSize: number;
@@ -17,6 +22,100 @@ export interface UserProfile {
   photoUrl?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface AdminUserRecord {
+  uid: string;
+  email: string;
+  displayName?: string;
+  role: AdminRole;
+  assignedBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface UserSummary {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoUrl?: string;
+  emailVerified: boolean;
+  status: UserAccountStatus;
+  notebookCount: number;
+  pageCount: number;
+  pdfExportCount: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  lastActiveAt?: unknown;
+}
+
+export interface NotebookIndexRecord {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  ownerEmail: string;
+  title: string;
+  subject: string;
+  template: NotebookTemplate;
+  paperSize: PaperSize;
+  pageCount: number;
+  archived: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AppSettings {
+  appName: string;
+  appDescription: string;
+  landingAnnouncement: string;
+  globalBanner: string;
+  maintenanceMode: boolean;
+  registrationEnabled: boolean;
+  supportEmail: string;
+  supportUrl: string;
+  updatedBy?: string;
+  updatedAt?: unknown;
+}
+
+export interface Announcement {
+  id: string;
+  title: string;
+  body: string;
+  severity: 'info' | 'warning' | 'success';
+  published: boolean;
+  audience: 'all' | 'students';
+  scheduledFor?: string;
+  authorUid: string;
+  authorName: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AnalyticsDailyRecord {
+  date: string;
+  registrations: number;
+  notebooksCreated: number;
+  pagesAdded: number;
+  pdfExports: number;
+  activeUsers: number;
+  templateRuled: number;
+  templateBlank: number;
+  templateGrid: number;
+  templateDotted: number;
+  templateCornell: number;
+  updatedAt?: unknown;
+}
+
+export interface AdminLogEntry {
+  id: string;
+  adminUid: string;
+  adminEmail: string;
+  adminRole: AdminRole;
+  action: string;
+  targetType: 'user' | 'notebook' | 'settings' | 'announcement' | 'admin' | 'system';
+  targetId: string;
+  summary: string;
+  createdAt?: unknown;
 }
 
 export interface Notebook {

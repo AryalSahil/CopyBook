@@ -15,6 +15,7 @@ export interface PdfExportOptions {
   selectedPageNumbers: number[];
   includeCover: boolean;
   includePageNumbers: boolean;
+  paperStyle?: 'white' | 'dark';
 }
 
 interface TextRun {
@@ -187,24 +188,33 @@ function drawPaperTemplate(
   headerDate: string | undefined,
   pageNum: number,
   totalPages: number,
-  includePageNumbers: boolean
+  includePageNumbers: boolean,
+  isDarkPaper: boolean
 ) {
   const { mmWidth: pageW, mmHeight: pageH, headerHMm, bodyHeightMm, lineHeightMm, lineCount } = layout;
 
-  // White paper background
-  doc.setFillColor(255, 255, 255);
+  // Paper background
+  if (isDarkPaper) {
+    doc.setFillColor(20, 26, 36);
+  } else {
+    doc.setFillColor(255, 255, 255);
+  }
   doc.rect(0, 0, pageW, pageH, 'F');
 
   if (notebook.template === 'ruled') {
     // Double rose-red top header border matching CSS border-double
-    doc.setDrawColor(220, 96, 96);
+    doc.setDrawColor(isDarkPaper ? 232 : 220, isDarkPaper ? 110 : 96, isDarkPaper ? 110 : 96);
     doc.setLineWidth(0.28);
     doc.line(0, headerHMm - 0.8, pageW, headerHMm - 0.8);
     doc.setLineWidth(0.2);
     doc.line(0, headerHMm, pageW, headerHMm);
 
     // Exact N complete horizontal blue ruled lines across full page width
-    doc.setDrawColor(135, 178, 226);
+    if (isDarkPaper) {
+      doc.setDrawColor(96, 165, 250);
+    } else {
+      doc.setDrawColor(135, 178, 226);
+    }
     doc.setLineWidth(0.18);
     for (let i = 1; i <= lineCount; i++) {
       const ruleY = headerHMm + i * lineHeightMm;
@@ -212,13 +222,13 @@ function drawPaperTemplate(
     }
 
     // Left vertical red margin line running full sheet height
-    doc.setDrawColor(220, 96, 96);
+    doc.setDrawColor(isDarkPaper ? 232 : 220, isDarkPaper ? 110 : 96, isDarkPaper ? 110 : 96);
     doc.setLineWidth(0.3);
     doc.line(layout.marginLineXMm, 0, layout.marginLineXMm, pageH);
   } else if (notebook.template === 'grid') {
     const minorStep = pxToMm(20);
     const majorStep = pxToMm(100);
-    doc.setDrawColor(200, 218, 238);
+    doc.setDrawColor(isDarkPaper ? 56 : 200, isDarkPaper ? 82 : 218, isDarkPaper ? 118 : 238);
     doc.setLineWidth(0.12);
     for (let x = layout.contentLeftMm; x <= pageW - layout.contentRightMm + 0.1; x += minorStep) {
       doc.line(x, headerHMm, x, headerHMm + bodyHeightMm);
@@ -226,7 +236,7 @@ function drawPaperTemplate(
     for (let y = headerHMm; y <= headerHMm + bodyHeightMm + 0.1; y += minorStep) {
       doc.line(layout.contentLeftMm, y, pageW - layout.contentRightMm, y);
     }
-    doc.setDrawColor(164, 192, 222);
+    doc.setDrawColor(isDarkPaper ? 82 : 164, isDarkPaper ? 118 : 192, isDarkPaper ? 168 : 222);
     doc.setLineWidth(0.2);
     for (let x = layout.contentLeftMm; x <= pageW - layout.contentRightMm + 0.1; x += majorStep) {
       doc.line(x, headerHMm, x, headerHMm + bodyHeightMm);
@@ -234,30 +244,34 @@ function drawPaperTemplate(
     for (let y = headerHMm; y <= headerHMm + bodyHeightMm + 0.1; y += majorStep) {
       doc.line(layout.contentLeftMm, y, pageW - layout.contentRightMm, y);
     }
-    doc.setDrawColor(203, 213, 225);
+    doc.setDrawColor(isDarkPaper ? 71 : 203, isDarkPaper ? 85 : 213, isDarkPaper ? 105 : 225);
     doc.setLineWidth(0.2);
     doc.line(0, headerHMm, pageW, headerHMm);
   } else if (notebook.template === 'dotted') {
     const step = lineHeightMm;
-    doc.setFillColor(148, 163, 184);
+    doc.setFillColor(isDarkPaper ? 100 : 148, isDarkPaper ? 128 : 163, isDarkPaper ? 168 : 184);
     for (let x = layout.contentLeftMm + step / 2; x <= pageW - layout.contentRightMm; x += step) {
       for (let y = headerHMm + step / 2; y <= headerHMm + bodyHeightMm; y += step) {
         doc.circle(x, y, 0.25, 'F');
       }
     }
-    doc.setDrawColor(203, 213, 225);
+    doc.setDrawColor(isDarkPaper ? 71 : 203, isDarkPaper ? 85 : 213, isDarkPaper ? 105 : 225);
     doc.setLineWidth(0.2);
     doc.line(0, headerHMm, pageW, headerHMm);
   } else if (notebook.template === 'cornell') {
     const { cueRightXMm, summaryTopYMm } = layout;
 
     // Header separator
-    doc.setDrawColor(100, 116, 139);
+    doc.setDrawColor(isDarkPaper ? 148 : 100, isDarkPaper ? 163 : 116, isDarkPaper ? 184 : 139);
     doc.setLineWidth(0.32);
     doc.line(0, headerHMm, pageW, headerHMm);
 
     // Exact N complete horizontal blue ruled lines in main notes column
-    doc.setDrawColor(135, 178, 226);
+    if (isDarkPaper) {
+      doc.setDrawColor(96, 165, 250);
+    } else {
+      doc.setDrawColor(135, 178, 226);
+    }
     doc.setLineWidth(0.16);
     for (let i = 1; i <= lineCount; i++) {
       const ruleY = headerHMm + i * lineHeightMm;
@@ -265,23 +279,23 @@ function drawPaperTemplate(
     }
 
     // Cue vertical divider in rose-red
-    doc.setDrawColor(220, 96, 96);
+    doc.setDrawColor(isDarkPaper ? 232 : 220, isDarkPaper ? 110 : 96, isDarkPaper ? 110 : 96);
     doc.setLineWidth(0.3);
     doc.line(cueRightXMm, headerHMm, cueRightXMm, summaryTopYMm);
 
     // Summary top horizontal divider
-    doc.setDrawColor(100, 116, 139);
+    doc.setDrawColor(isDarkPaper ? 148 : 100, isDarkPaper ? 163 : 116, isDarkPaper ? 184 : 139);
     doc.setLineWidth(0.3);
     doc.line(0, summaryTopYMm, pageW, summaryTopYMm);
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.5);
-    doc.setTextColor(148, 163, 184);
+    doc.setTextColor(isDarkPaper ? 160 : 148, isDarkPaper ? 174 : 163, isDarkPaper ? 192 : 184);
     doc.text('CUES & QUESTIONS', 4.5, headerHMm + 4.5);
     doc.text('SUMMARY', 6, summaryTopYMm + 5);
   } else {
     // Blank template subtle header rule
-    doc.setDrawColor(226, 232, 240);
+    doc.setDrawColor(isDarkPaper ? 71 : 226, isDarkPaper ? 85 : 232, isDarkPaper ? 105 : 240);
     doc.setLineWidth(0.2);
     doc.line(0, headerHMm, pageW, headerHMm);
   }
@@ -289,7 +303,7 @@ function drawPaperTemplate(
   // Top running header aligned with editor header padding
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
-  doc.setTextColor(100, 116, 139);
+  doc.setTextColor(isDarkPaper ? 180 : 100, isDarkPaper ? 194 : 116, isDarkPaper ? 212 : 139);
   const leftLabel = notebook.subject ? `${notebook.subject} — ${notebook.title}` : notebook.title;
   doc.text(leftLabel.slice(0, 62), layout.contentLeftMm, headerHMm - 3.2);
 
@@ -303,10 +317,10 @@ function drawPaperTemplate(
   const footerCenterY = pageH - layout.footerHMm / 2 + 1;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
-  doc.setTextColor(148, 163, 184);
+  doc.setTextColor(isDarkPaper ? 148 : 148, isDarkPaper ? 163 : 163, isDarkPaper ? 184 : 184);
   doc.text(notebook.paperSize, 8.5, footerCenterY);
   if (includePageNumbers) {
-    doc.setTextColor(100, 116, 139);
+    doc.setTextColor(isDarkPaper ? 180 : 100, isDarkPaper ? 194 : 116, isDarkPaper ? 212 : 139);
     doc.text(`Page ${pageNum} of ${totalPages}`, pageW / 2, footerCenterY, { align: 'center' });
   }
 }
@@ -408,6 +422,7 @@ interface RenderContext {
   baselineAboveRuleMm: number;
   gridOriginY: number;
   maxY: number;
+  isDarkPaper: boolean;
 }
 
 /** Snaps any vertical Y coordinate (top of a block) up to the next ruled line band top. */
@@ -594,7 +609,7 @@ async function renderHtmlIntoBox(
 
   const bandTopRef = { topY: boxTopY };
   const localCtx: RenderContext = { ...ctx, gridOriginY: boxTopY, maxY: boxMaxY };
-  const defaultInk: [number, number, number] = [26, 34, 51];
+  const defaultInk: [number, number, number] = ctx.isDarkPaper ? [230, 237, 245] : [26, 34, 51];
   const baseLineMm = pxToMm(getAlignedLineHeightPx(ctx.baseFontSizePx));
 
   const getAlign = (el: HTMLElement): 'left' | 'center' | 'right' | 'justify' => {
@@ -737,19 +752,23 @@ async function renderHtmlIntoBox(
         wrappedCells.forEach((cell, cIdx) => {
           const cx = boxX + indentMm + cIdx * colW;
           if (cell.isHeader) {
-            ctx.doc.setFillColor(241, 245, 249);
-            ctx.doc.setDrawColor(148, 163, 184);
+            ctx.doc.setFillColor(ctx.isDarkPaper ? 36 : 241, ctx.isDarkPaper ? 47 : 245, ctx.isDarkPaper ? 64 : 249);
+            ctx.doc.setDrawColor(ctx.isDarkPaper ? 100 : 148, ctx.isDarkPaper ? 116 : 163, ctx.isDarkPaper ? 139 : 184);
             ctx.doc.setLineWidth(0.2);
             ctx.doc.rect(cx, ty, colW, rowH, 'FD');
           } else {
-            ctx.doc.setFillColor(255, 255, 255);
-            ctx.doc.setDrawColor(148, 163, 184);
+            ctx.doc.setFillColor(ctx.isDarkPaper ? 20 : 255, ctx.isDarkPaper ? 26 : 255, ctx.isDarkPaper ? 36 : 255);
+            ctx.doc.setDrawColor(ctx.isDarkPaper ? 100 : 148, ctx.isDarkPaper ? 116 : 163, ctx.isDarkPaper ? 139 : 184);
             ctx.doc.setLineWidth(0.2);
             ctx.doc.rect(cx, ty, colW, rowH, 'FD');
           }
           ctx.doc.setFont(ctx.baseFont, cell.isHeader ? 'bold' : 'normal');
           ctx.doc.setFontSize(cellFontPt);
-          ctx.doc.setTextColor(cell.isHeader ? 15 : 26, cell.isHeader ? 23 : 34, cell.isHeader ? 42 : 51);
+          if (ctx.isDarkPaper) {
+            ctx.doc.setTextColor(cell.isHeader ? 248 : 230, cell.isHeader ? 250 : 237, cell.isHeader ? 252 : 245);
+          } else {
+            ctx.doc.setTextColor(cell.isHeader ? 15 : 26, cell.isHeader ? 23 : 34, cell.isHeader ? 42 : 51);
+          }
           const totalTextH = cell.lines.length * cell.lineStepMm;
           const startTextY = ty + (rowH - totalTextH) / 2 + cell.lineStepMm * 0.78;
           cell.lines.forEach((l: string, lIdx: number) => {
@@ -779,7 +798,7 @@ async function renderHtmlIntoBox(
         const baselineY = bandTopRef.topY + baseLineMm - ctx.baselineAboveRuleMm;
         ctx.doc.setFont(ctx.baseFont, 'normal');
         ctx.doc.setFontSize(ctx.baseFontSizePt);
-        ctx.doc.setTextColor(30, 41, 59);
+        ctx.doc.setTextColor(ctx.isDarkPaper ? 226 : 30, ctx.isDarkPaper ? 232 : 41, ctx.isDarkPaper ? 240 : 59);
         ctx.doc.text(marker, boxX + indentMm + 1.5, baselineY);
 
         // Separate nested lists from direct inline content
@@ -822,7 +841,7 @@ async function renderHtmlIntoBox(
         {
           ...baseState(),
           bold: true,
-          color: [15, 23, 42],
+          color: ctx.isDarkPaper ? [248, 250, 252] : [15, 23, 42],
           fontSizePt: cssPxToPt(px),
           lineHeightMm: headingLhMm,
         },
@@ -866,7 +885,7 @@ async function renderHtmlIntoBox(
         {
           ...baseState(),
           italic: tag === 'blockquote',
-          color: tag === 'blockquote' ? [51, 65, 85] : defaultInk,
+          color: tag === 'blockquote' ? (ctx.isDarkPaper ? [203, 213, 225] : [51, 65, 85]) : defaultInk,
         },
         ctx.baseFontSizePx,
         runs
@@ -926,7 +945,15 @@ export async function generateNotebookPdf(options: PdfExportOptions): Promise<{
   url: string;
   fileName: string;
 }> {
-  const { notebook, pages, selectedPageNumbers, includeCover, includePageNumbers } = options;
+  const {
+    notebook,
+    pages,
+    selectedPageNumbers,
+    includeCover,
+    includePageNumbers,
+    paperStyle = 'white',
+  } = options;
+  const isDarkPaper = paperStyle === 'dark';
   const layout = getPaperLayout(notebook.paperSize, notebook.template);
   const format: [number, number] = [layout.mmWidth, layout.mmHeight];
 
@@ -963,7 +990,8 @@ export async function generateNotebookPdf(options: PdfExportOptions): Promise<{
       pg.headerDate,
       pg.pageNumber,
       pages.length,
-      includePageNumbers
+      includePageNumbers,
+      isDarkPaper
     );
 
     const ctx: RenderContext = {
@@ -975,6 +1003,7 @@ export async function generateNotebookPdf(options: PdfExportOptions): Promise<{
       baselineAboveRuleMm: layout.baselineAboveRuleMm,
       gridOriginY: layout.headerHMm,
       maxY: layout.headerHMm + layout.bodyHeightMm,
+      isDarkPaper,
     };
 
     if (notebook.template === 'cornell') {

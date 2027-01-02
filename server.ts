@@ -1,12 +1,63 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import JSZip from 'jszip';
 import { GoogleGenAI } from '@google/genai';
+import { getApp, getApps, initializeApp as initializeAdminApp } from 'firebase-admin/app';
+import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+function getFirebaseProjectId(): string | null {
+  try {
+    const configPath = path.resolve(__dirname, 'firebase-applet-config.json');
+    if (!fs.existsSync(configPath)) return null;
+    const parsed = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as { projectId?: string };
+    if (parsed.projectId && parsed.projectId !== 'remixed-project-id') {
+      return parsed.projectId;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function getFirebaseAdminAuth() {
+  const projectId = getFirebaseProjectId();
+  if (!projectId) {
+    throw Object.assign(new Error('Firebase project is not configured.'), { status: 503 });
+  }
+  const app = getApps().length ? getApp() : initializeAdminApp({ projectId });
+  return getAdminAuth(app);
+}
+
+async function verifyBearerIdToken(req: express.Request) {
+  const header = req.headers.authorization || '';
+  if (!header.startsWith('Bearer ')) {
+    throw Object.assign(new Error('Missing Authorization Bearer token.'), { status: 401 });
+  }
+  const token = header.slice('Bearer '.length).trim();
+  if (!token || token.length < 20) {
+    throw Object.assign(new Error('Invalid Authorization Bearer token.'), { status: 401 });
+  }
+  const adminAuth = getFirebaseAdminAuth();
+  try {
+    const decoded = await adminAuth.verifyIdToken(token);
+    if (!decoded.email_verified) {
+      throw Object.assign(new Error('Email verification is required for admin operations.'), {
+        status: 403,
+      });
+    }
+    return decoded;
+  } catch (err) {
+    const status = (err as { status?: number })?.status;
+    if (status === 403) throw err;
+    throw Object.assign(new Error('Invalid or expired Firebase ID token.'), { status: 401 });
+  }
+}
 
 const PORT = Number(process.env.PORT) || 3000;
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB raw file limit
@@ -218,6 +269,42 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
+  });
+
+  // Server-side Firebase ID token verification (no IAM required on Starter Tier)
+  app.post('/api/admin/verify', async (req, res) => {
+    try {
+      const decoded = await verifyBearerIdToken(req);
+      return res.json({
+        verified: true,
+        uid: decoded.uid,
+        email: decoded.email || null,
+        emailVerified: Boolean(decoded.email_verified),
+        mode: 'firestore-rules-rbac',
+      });
+    } catch (err) {
+      const status = (err as { status?: number })?.status || 401;
+      const message = err instanceof Error ? err.message : 'Unauthorized.';
+      return res.status(status).json({ verified: false, error: message });
+    }
+  });
+
+  app.get('/api/admin/capabilities', async (req, res) => {
+    try {
+      const decoded = await verifyBearerIdToken(req);
+      return res.json({
+        uid: decoded.uid,
+        idTokenVerification: true,
+        firestoreRulesRbac: true,
+        authLevelUserDeletion: false,
+        customTokenClaims: false,
+        note: 'Server-side ID token verification is active. Account suspension, disablement, soft-deletion, roles, settings, announcements, and immutable audit logs are enforced via Firestore Security Rules. Firebase Auth-level user deletion and custom claims require upgrading to a user-owned Google Cloud project with IAM roles.',
+      });
+    } catch (err) {
+      const status = (err as { status?: number })?.status || 401;
+      const message = err instanceof Error ? err.message : 'Unauthorized.';
+      return res.status(status).json({ error: message });
+    }
   });
 
   // Document & File Analysis using gemini-helium

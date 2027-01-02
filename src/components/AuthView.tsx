@@ -9,6 +9,7 @@ import {
 } from 'firebase/auth';
 import { ArrowLeft, BookOpen, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { auth, googleProvider } from '../lib/firebase';
+import { ThemeToggle } from './ThemeToggle';
 
 const HERO_IMG = '/src/assets/images/hero_copybook_desk_1798822073492.jpg';
 
@@ -16,11 +17,20 @@ type AuthMode = 'google' | 'login' | 'signup' | 'reset';
 
 interface AuthViewProps {
   initialMode?: 'login' | 'signup';
+  registrationEnabled?: boolean;
+  maintenanceMode?: boolean;
   onBackToHome?: () => void;
 }
 
-export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login', onBackToHome }) => {
-  const [mode, setMode] = useState<AuthMode>(initialMode === 'signup' ? 'signup' : 'google');
+export const AuthView: React.FC<AuthViewProps> = ({
+  initialMode = 'login',
+  registrationEnabled = true,
+  maintenanceMode = false,
+  onBackToHome,
+}) => {
+  const [mode, setMode] = useState<AuthMode>(
+    initialMode === 'signup' && registrationEnabled ? 'signup' : 'google'
+  );
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -80,6 +90,10 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login', onBac
         }
         await signInWithEmailAndPassword(auth, trimmedEmail, password);
       } else if (mode === 'signup') {
+        if (!registrationEnabled) {
+          setError('New student registrations are temporarily paused.');
+          return;
+        }
         if (!name.trim()) {
           setError('Please enter your full name.');
           return;
@@ -116,16 +130,19 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login', onBac
               CopyBook
             </span>
           </div>
-          {onBackToHome && (
-            <button
-              type="button"
-              onClick={onBackToHome}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Home
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            <ThemeToggle variant="icon" />
+            {onBackToHome && (
+              <button
+                type="button"
+                onClick={onBackToHome}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors px-2 py-1"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Home
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="my-auto py-10 max-w-sm w-full mx-auto lg:mx-0">
@@ -139,6 +156,16 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login', onBac
             Write study notes on crisp ruled, grid, dotted, and Cornell pages with automatic pagination, offline sync, and print-ready PDF export.
           </p>
 
+          {maintenanceMode && (
+            <div className="mb-5 p-3.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 text-xs text-amber-800 dark:text-amber-300">
+              CopyBook is currently in maintenance mode. Authorized administrators can still sign in below to manage the platform.
+            </div>
+          )}
+          {!registrationEnabled && (
+            <div className="mb-5 p-3.5 rounded-lg bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-300">
+              New account registrations are temporarily paused. Existing users can sign in as usual.
+            </div>
+          )}
           {error && (
             <div className="mb-5 p-3.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-sm text-red-700 dark:text-red-300">
               {error}
@@ -180,20 +207,21 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login', onBac
           <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/70 rounded-lg mb-4">
             {(
               [
-                { id: 'login', label: 'Sign In' },
-                { id: 'signup', label: 'Sign Up' },
-                { id: 'reset', label: 'Reset' },
+                { id: 'login', label: 'Sign In', disabled: false },
+                { id: 'signup', label: 'Sign Up', disabled: !registrationEnabled },
+                { id: 'reset', label: 'Reset', disabled: false },
               ] as const
             ).map((tab) => (
               <button
                 key={tab.id}
                 type="button"
+                disabled={tab.disabled}
                 onClick={() => {
                   setMode(tab.id);
                   setError(null);
                   setNotice(null);
                 }}
-                className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
                   mode === tab.id || (mode === 'google' && tab.id === 'login')
                     ? 'bg-white dark:bg-[#1E242E] text-slate-900 dark:text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'

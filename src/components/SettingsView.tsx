@@ -1,15 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { Check, LogOut, Monitor, Moon, Sun } from 'lucide-react';
+import { Check, FileText, LogOut, Monitor, Moon, Sun } from 'lucide-react';
 import {
   FONT_FAMILIES,
   NOTEBOOK_TEMPLATES,
   NotebookTemplate,
   PAPER_DIMENSIONS,
+  PaperAppearance,
   PaperSize,
   ThemePreference,
   UserProfile,
 } from '../types/notebook';
 import { PWAInstallButton } from './PWAInstallButton';
+import { useTheme } from '../hooks/useTheme';
 
 interface Props {
   profile: UserProfile | null;
@@ -20,6 +22,7 @@ interface Props {
     semester: string;
     academicYear: string;
     theme: ThemePreference;
+    paperAppearance: PaperAppearance;
     defaultTemplate: NotebookTemplate;
     defaultFontFamily: string;
     defaultFontSize: number;
@@ -34,11 +37,11 @@ export const SettingsView: React.FC<Props> = ({
   onSaveProfile,
   onSignOut,
 }) => {
+  const { theme, setTheme, paperAppearance, setPaperAppearance } = useTheme();
   const [displayName, setDisplayName] = useState(profile?.displayName || '');
   const [institution, setInstitution] = useState(profile?.institution || '');
   const [semester, setSemester] = useState(profile?.semester || '');
   const [academicYear, setAcademicYear] = useState(profile?.academicYear || '2026–2027');
-  const [theme, setTheme] = useState<ThemePreference>(profile?.theme || 'light');
   const [defaultTemplate, setDefaultTemplate] = useState<NotebookTemplate>(
     profile?.defaultTemplate || 'ruled'
   );
@@ -59,7 +62,6 @@ export const SettingsView: React.FC<Props> = ({
     setInstitution(profile.institution || '');
     setSemester(profile.semester || '');
     setAcademicYear(profile.academicYear || '2026–2027');
-    setTheme(profile.theme || 'light');
     setDefaultTemplate(profile.defaultTemplate || 'ruled');
     setDefaultFontFamily(profile.defaultFontFamily || FONT_FAMILIES[0].value);
     setDefaultFontSize(profile.defaultFontSize || 15);
@@ -82,6 +84,7 @@ export const SettingsView: React.FC<Props> = ({
         semester: semester.trim(),
         academicYear: academicYear.trim(),
         theme,
+        paperAppearance,
         defaultTemplate,
         defaultFontFamily,
         defaultFontSize,
@@ -195,32 +198,84 @@ export const SettingsView: React.FC<Props> = ({
         </section>
 
         {/* Appearance Section */}
-        <section className="bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
-          <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-            Theme Preference
-          </h2>
-          <div className="grid grid-cols-3 gap-3">
-            {(
-              [
-                { id: 'light', label: 'Light', icon: Sun },
-                { id: 'dark', label: 'Dark', icon: Moon },
-                { id: 'system', label: 'System', icon: Monitor },
-              ] as const
-            ).map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setTheme(id)}
-                className={`flex items-center justify-center gap-2 py-2.5 rounded-lg border text-sm font-medium transition-colors ${
-                  theme === id
-                    ? 'border-[#1E3A5F] bg-blue-50/70 dark:bg-blue-950/30 dark:border-blue-500 text-[#1E3A5F] dark:text-blue-300'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                {label}
-              </button>
-            ))}
+        <section className="bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
+          <div className="space-y-3">
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                Application Theme
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Switches immediately across your dashboard, editor controls, and menus.
+              </p>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              {(
+                [
+                  { id: 'light', label: 'Light Mode', icon: Sun },
+                  { id: 'dark', label: 'Dark Mode', icon: Moon },
+                  { id: 'system', label: 'System Default', icon: Monitor },
+                ] as const
+              ).map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setTheme(id)}
+                  className={`flex items-center justify-center gap-2 py-2.5 px-2 rounded-lg border text-xs sm:text-sm font-medium transition-colors ${
+                    theme === id
+                      ? 'border-[#1E3A5F] bg-blue-50/70 dark:bg-blue-950/30 dark:border-blue-500 text-[#1E3A5F] dark:text-blue-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+            <div className="flex items-center gap-2">
+              <FileText className="w-4 h-4 text-[#1E3A5F] dark:text-blue-400" />
+              <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                Editor Paper Appearance
+              </h3>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Keep notebook paper crisp white for printing even in dark mode, or switch to low-glare dark paper.
+            </p>
+            <div className="grid sm:grid-cols-3 gap-3">
+              {(
+                [
+                  { id: 'white', label: 'Classic White Paper', desc: 'Printable white sheet' },
+                  { id: 'dark', label: 'Dark Paper', desc: 'Charcoal study sheet' },
+                  { id: 'follow', label: 'Follow App Theme', desc: 'Matches light/dark mode' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setPaperAppearance(opt.id)}
+                  className={`p-3 rounded-lg border text-left transition-colors ${
+                    paperAppearance === opt.id
+                      ? 'border-[#1E3A5F] bg-blue-50/70 dark:bg-blue-950/30 dark:border-blue-500'
+                      : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                  }`}
+                >
+                  <div
+                    className={`text-xs font-semibold ${
+                      paperAppearance === opt.id
+                        ? 'text-[#1E3A5F] dark:text-blue-300'
+                        : 'text-slate-800 dark:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    {opt.desc}
+                  </div>
+                </button>
+              ))}
+            </div>
           </div>
         </section>
 

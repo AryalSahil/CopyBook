@@ -44,6 +44,18 @@ service cloud.firestore {
       return t in ['light', 'dark', 'system'];
     }
 
+    function isValidPaperAppearance(p) {
+      return p in ['white', 'dark', 'follow'];
+    }
+
+    function isValidAdminRole(r) {
+      return r in ['SUPER_ADMIN', 'ADMIN', 'SUPPORT'];
+    }
+
+    function isValidAccountStatus(s) {
+      return s in ['active', 'suspended', 'disabled', 'deleted'];
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -52,6 +64,43 @@ service cloud.firestore {
       return resource.data;
     }
 
+    // Verified RBAC role lookups against trusted /admins/{uid} collection
+    function isBootstrapSuperAdmin() {
+      return isVerified()
+        && request.auth.token.email == 'sahil265064@gmail.com';
+    }
+
+    function hasAdminDoc() {
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function adminRole() {
+      return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role;
+    }
+
+    function isSuperAdmin() {
+      return isBootstrapSuperAdmin()
+        || (isVerified() && hasAdminDoc() && adminRole() == 'SUPER_ADMIN');
+    }
+
+    function isAdminOrSuper() {
+      return isSuperAdmin()
+        || (isVerified() && hasAdminDoc() && adminRole() in ['SUPER_ADMIN', 'ADMIN']);
+    }
+
+    function isAnyAdmin() {
+      return isSuperAdmin()
+        || (isVerified() && hasAdminDoc() && adminRole() in ['SUPER_ADMIN', 'ADMIN', 'SUPPORT']);
+    }
+
+    // Check that a student account is not suspended/disabled/deleted
+    function isAccountActive(userId) {
+      return !exists(/databases/$(database)/documents/userSummaries/$(userId))
+        || get(/databases/$(database)/documents/userSummaries/$(userId)).data.status == 'active';
+    }
+
+    // --- Validation Blueprints ---
+
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
           'ownerId', 'displayName', 'theme', 'defaultTemplate',
@@ -59,8 +108,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'displayName', 'institution', 'semester', 'academicYear',
-          'theme', 'defaultTemplate', 'defaultFontFamily', 'defaultFontSize',
-          'defaultPaperSize', 'photoUrl', 'createdAt', 'updatedAt'
+          'theme', 'paperAppearance', 'defaultTemplate', 'defaultFontFamily',
+          'defaultFontSize', 'defaultPaperSize', 'photoUrl', 'createdAt', 'updatedAt'
         ])
         && data.ownerId == userId
         && data.ownerId == request.auth.uid
@@ -70,6 +119,7 @@ service cloud.firestore {
         && (!('semester' in data) || (data.semester is string && data.semester.size() <= 60))
         && (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() <= 40))
         && isValidTheme(data.theme)
+        && (!('paperAppearance' in data) || isValidPaperAppearance(data.paperAppearance))
         && isValidTemplate(data.defaultTemplate)
         && (!('defaultFontFamily' in data) || (data.defaultFontFamily is string && data.defaultFontFamily.size() <= 80))
         && (data.defaultFontSize is number) && data.defaultFontSize >= 12 && data.defaultFontSize <= 28
@@ -163,12 +213,166 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidAdminUser(data, adminUid) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'assignedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'assignedBy', 'createdAt', 'updatedAt'])
+        && data.uid == adminUid
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120))
+        && isValidAdminRole(data.role)
+        && data.assignedBy is string && data.assignedBy.size() >= 1 && data.assignedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserSummary(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'emailVerified', 'status',
+          'notebookCount', 'pageCount', 'pdfExportCount', 'createdAt', 'updatedAt', 'lastActiveAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoUrl', 'emailVerified', 'status',
+          'notebookCount', 'pageCount', 'pdfExportCount', 'createdAt', 'updatedAt', 'lastActiveAt'
+        ])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500))
+        && data.emailVerified is bool
+        && isValidAccountStatus(data.status)
+        && (data.notebookCount is number) && data.notebookCount >= 0 && data.notebookCount <= 10000
+        && (data.pageCount is number) && data.pageCount >= 0 && data.pageCount <= 100000
+        && (data.pdfExportCount is number) && data.pdfExportCount >= 0 && data.pdfExportCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.lastActiveAt is timestamp;
+    }
+
+    function isValidNotebookIndex(data, notebookId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'ownerName', 'ownerEmail', 'title', 'subject',
+          'template', 'paperSize', 'pageCount', 'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'ownerName', 'ownerEmail', 'title', 'subject',
+          'template', 'paperSize', 'pageCount', 'archived', 'createdAt', 'updatedAt'
+        ])
+        && data.id == notebookId
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() <= 120
+        && data.ownerEmail is string && data.ownerEmail.size() <= 200
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80
+        && isValidTemplate(data.template)
+        && isValidPaperSize(data.paperSize)
+        && (data.pageCount is number) && data.pageCount >= 1 && data.pageCount <= 500
+        && data.archived is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppSettings(data) {
+      return data.keys().hasAll([
+          'appName', 'appDescription', 'landingAnnouncement', 'globalBanner',
+          'maintenanceMode', 'registrationEnabled', 'supportEmail', 'supportUrl', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'appName', 'appDescription', 'landingAnnouncement', 'globalBanner',
+          'maintenanceMode', 'registrationEnabled', 'supportEmail', 'supportUrl',
+          'updatedBy', 'updatedAt'
+        ])
+        && data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 80
+        && data.appDescription is string && data.appDescription.size() <= 400
+        && data.landingAnnouncement is string && data.landingAnnouncement.size() <= 300
+        && data.globalBanner is string && data.globalBanner.size() <= 300
+        && data.maintenanceMode is bool
+        && data.registrationEnabled is bool
+        && data.supportEmail is string && data.supportEmail.size() <= 160
+        && data.supportUrl is string && data.supportUrl.size() <= 300
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnnouncement(data, announcementId) {
+      return data.keys().hasAll([
+          'id', 'title', 'body', 'severity', 'published', 'audience',
+          'authorUid', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'body', 'severity', 'published', 'audience',
+          'scheduledFor', 'authorUid', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && data.id == announcementId
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 1200
+        && data.severity in ['info', 'warning', 'success']
+        && data.published is bool
+        && data.audience in ['all', 'students']
+        && (!('scheduledFor' in data) || (data.scheduledFor is string && data.scheduledFor.size() <= 40))
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && data.authorName is string && data.authorName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnalyticsDaily(data, dateKey) {
+      return data.keys().hasAll([
+          'date', 'registrations', 'notebooksCreated', 'pagesAdded', 'pdfExports',
+          'activeUsers', 'templateRuled', 'templateBlank', 'templateGrid',
+          'templateDotted', 'templateCornell', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'date', 'registrations', 'notebooksCreated', 'pagesAdded', 'pdfExports',
+          'activeUsers', 'templateRuled', 'templateBlank', 'templateGrid',
+          'templateDotted', 'templateCornell', 'updatedAt'
+        ])
+        && dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.date == dateKey
+        && (data.registrations is number) && data.registrations >= 0
+        && (data.notebooksCreated is number) && data.notebooksCreated >= 0
+        && (data.pagesAdded is number) && data.pagesAdded >= 0
+        && (data.pdfExports is number) && data.pdfExports >= 0
+        && (data.activeUsers is number) && data.activeUsers >= 0
+        && (data.templateRuled is number) && data.templateRuled >= 0
+        && (data.templateBlank is number) && data.templateBlank >= 0
+        && (data.templateGrid is number) && data.templateGrid >= 0
+        && (data.templateDotted is number) && data.templateDotted >= 0
+        && (data.templateCornell is number) && data.templateCornell >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminLog(data, logId) {
+      return data.keys().hasAll([
+          'id', 'adminUid', 'adminEmail', 'adminRole', 'action',
+          'targetType', 'targetId', 'summary', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'adminUid', 'adminEmail', 'adminRole', 'action',
+          'targetType', 'targetId', 'summary', 'createdAt'
+        ])
+        && data.id == logId
+        && isValidId(data.id)
+        && data.adminUid == request.auth.uid
+        && data.adminEmail is string && data.adminEmail.size() <= 200
+        && isValidAdminRole(data.adminRole)
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+        && data.targetType in ['user', 'notebook', 'settings', 'announcement', 'admin', 'system']
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400
+        && data.createdAt is timestamp;
+    }
+
     function parentNotebookOwned(userId, notebookId) {
       return exists(/databases/$(database)/documents/users/$(userId)/notebooks/$(notebookId))
         && get(/databases/$(database)/documents/users/$(userId)/notebooks/$(notebookId)).data.ownerId == request.auth.uid;
     }
 
-    // Users collection: strict owner-only access, zero list enumeration
+    // --- Users & Private Notebooks (ZERO admin read access to private notebook content) ---
+
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
       allow list: if false;
@@ -187,12 +391,12 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'institution', 'semester', 'academicYear',
-          'theme', 'defaultTemplate', 'defaultFontFamily', 'defaultFontSize',
-          'defaultPaperSize', 'photoUrl', 'updatedAt'
+          'theme', 'paperAppearance', 'defaultTemplate', 'defaultFontFamily',
+          'defaultFontSize', 'defaultPaperSize', 'photoUrl', 'updatedAt'
         ]);
       allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
 
-      // User notebooks subcollection
+      // User notebooks subcollection (strictly owner-only)
       match /notebooks/{notebookId} {
         allow get: if isValidId(userId) && isValidId(notebookId) && isOwner(userId);
         allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
@@ -203,7 +407,8 @@ service cloud.firestore {
           && isValidNotebook(incoming(), userId, notebookId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && incoming().lastOpenedAt == request.time;
+          && incoming().lastOpenedAt == request.time
+          && isAccountActive(userId);
         allow update: if isVerified()
           && isValidId(userId)
           && isValidId(notebookId)
@@ -212,6 +417,7 @@ service cloud.firestore {
           && incoming().id == existing().id
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
+          && isAccountActive(userId)
           && (
             (
               incoming().updatedAt == request.time
@@ -230,7 +436,7 @@ service cloud.firestore {
           );
         allow delete: if isVerified() && isValidId(userId) && isValidId(notebookId) && isOwner(userId);
 
-        // Notebook pages subcollection
+        // Notebook pages subcollection (strictly owner-only, never readable by admins)
         match /pages/{pageId} {
           allow get: if isValidId(userId) && isValidId(notebookId) && isValidId(pageId) && isOwner(userId);
           allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid && resource.data.notebookId == notebookId;
@@ -242,7 +448,8 @@ service cloud.firestore {
             && isValidPage(incoming(), userId, notebookId, pageId)
             && incoming().createdAt == request.time
             && incoming().updatedAt == request.time
-            && parentNotebookOwned(userId, notebookId);
+            && parentNotebookOwned(userId, notebookId)
+            && isAccountActive(userId);
           allow update: if isVerified()
             && isValidId(userId)
             && isValidId(notebookId)
@@ -254,12 +461,11 @@ service cloud.firestore {
             && incoming().notebookId == existing().notebookId
             && incoming().createdAt == existing().createdAt
             && incoming().updatedAt == request.time
-            && (
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'pageNumber', 'contentHtml', 'cueHtml', 'summaryHtml', 'headerDate', 'updatedAt'
-              ])
-            )
-            && parentNotebookOwned(userId, notebookId);
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'pageNumber', 'contentHtml', 'cueHtml', 'summaryHtml', 'headerDate', 'updatedAt'
+            ])
+            && parentNotebookOwned(userId, notebookId)
+            && isAccountActive(userId);
           allow delete: if isVerified()
             && isValidId(userId)
             && isValidId(notebookId)
@@ -268,7 +474,7 @@ service cloud.firestore {
             && parentNotebookOwned(userId, notebookId);
         }
 
-        // Document analysis attachment notes subcollection
+        // Document analysis attachment notes subcollection (strictly owner-only)
         match /attachments/{attachmentId} {
           allow get: if isValidId(userId) && isValidId(notebookId) && isValidId(attachmentId) && isOwner(userId);
           allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid && resource.data.notebookId == notebookId;
@@ -279,7 +485,8 @@ service cloud.firestore {
             && isOwner(userId)
             && isValidAttachment(incoming(), userId, notebookId, attachmentId)
             && incoming().createdAt == request.time
-            && parentNotebookOwned(userId, notebookId);
+            && parentNotebookOwned(userId, notebookId)
+            && isAccountActive(userId);
           allow update: if false;
           allow delete: if isVerified()
             && isValidId(userId)
@@ -288,6 +495,202 @@ service cloud.firestore {
             && isOwner(userId);
         }
       }
+    }
+
+    // --- Admin Roles Registry (only SUPER_ADMIN can mutate, nobody can self-promote) ---
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAnyAdmin());
+      allow list: if isAnyAdmin();
+      allow create: if isSuperAdmin()
+        && isValidId(adminUid)
+        && isValidAdminUser(incoming(), adminUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidId(adminUid)
+        && isValidAdminUser(incoming(), adminUid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'displayName', 'role', 'assignedBy', 'updatedAt'
+        ]);
+      allow delete: if isSuperAdmin() && isValidId(adminUid);
+    }
+
+    // --- Privacy-safe User Summaries (no private notebook content) ---
+    match /userSummaries/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAnyAdmin());
+      allow list: if isAnyAdmin();
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserSummary(incoming(), userId)
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastActiveAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUserSummary(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isOwner(userId)
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'photoUrl', 'emailVerified', 'notebookCount',
+              'pageCount', 'pdfExportCount', 'lastActiveAt', 'updatedAt'
+            ])
+          )
+          ||
+          (
+            isAdminOrSuper()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isSuperAdmin() && isValidId(userId);
+    }
+
+    // --- Metadata-only Notebook Index (zero private note content) ---
+    match /notebookIndex/{notebookId} {
+      allow get: if isValidId(notebookId) && (isAnyAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid));
+      allow list: if isAnyAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(notebookId)
+        && isValidNotebookIndex(incoming(), notebookId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAccountActive(request.auth.uid);
+      allow update: if isVerified()
+        && isValidId(notebookId)
+        && isValidNotebookIndex(incoming(), notebookId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && existing().ownerId == request.auth.uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAccountActive(request.auth.uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerName', 'title', 'subject', 'template', 'paperSize', 'pageCount', 'archived', 'updatedAt'
+        ]);
+      allow delete: if isVerified()
+        && isValidId(notebookId)
+        && (existing().ownerId == request.auth.uid || isSuperAdmin());
+    }
+
+    // --- Global App Settings (public read of non-PII config, SUPER_ADMIN write only) ---
+    match /appSettings/{settingsId} {
+      allow get: if settingsId == 'global';
+      allow list: if false;
+      allow create: if isSuperAdmin()
+        && settingsId == 'global'
+        && isValidAppSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin()
+        && settingsId == 'global'
+        && isValidAppSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'appName', 'appDescription', 'landingAnnouncement', 'globalBanner',
+          'maintenanceMode', 'registrationEnabled', 'supportEmail', 'supportUrl',
+          'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // --- Announcements (students read published only; ADMIN/SUPER_ADMIN manage) ---
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && (existing().published == true || isAnyAdmin());
+      allow list: if resource.data.published == true || isAnyAdmin();
+      allow create: if isAdminOrSuper()
+        && isValidId(announcementId)
+        && isValidAnnouncement(incoming(), announcementId)
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdminOrSuper()
+        && isValidId(announcementId)
+        && isValidAnnouncement(incoming(), announcementId)
+        && incoming().id == existing().id
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'body', 'severity', 'published', 'audience', 'scheduledFor', 'updatedAt'
+        ]);
+      allow delete: if isAdminOrSuper() && isValidId(announcementId);
+    }
+
+    // --- Pre-aggregated Daily Analytics (admin read only; bounded increments) ---
+    match /analyticsDaily/{dateKey} {
+      allow get: if isValidId(dateKey) && isAnyAdmin();
+      allow list: if isAnyAdmin();
+      allow create: if isVerified()
+        && isValidId(dateKey)
+        && isValidAnalyticsDaily(incoming(), dateKey)
+        && incoming().registrations <= 1
+        && incoming().notebooksCreated <= 1
+        && incoming().pagesAdded <= 5
+        && incoming().pdfExports <= 1
+        && incoming().activeUsers <= 1
+        && incoming().templateRuled <= 1
+        && incoming().templateBlank <= 1
+        && incoming().templateGrid <= 1
+        && incoming().templateDotted <= 1
+        && incoming().templateCornell <= 1
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(dateKey)
+        && isValidAnalyticsDaily(incoming(), dateKey)
+        && incoming().date == existing().date
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || (
+            incoming().registrations <= existing().registrations + 1
+            && incoming().registrations >= existing().registrations
+            && incoming().notebooksCreated <= existing().notebooksCreated + 1
+            && incoming().notebooksCreated >= existing().notebooksCreated
+            && incoming().pagesAdded <= existing().pagesAdded + 5
+            && incoming().pagesAdded >= existing().pagesAdded
+            && incoming().pdfExports <= existing().pdfExports + 1
+            && incoming().pdfExports >= existing().pdfExports
+            && incoming().activeUsers <= existing().activeUsers + 1
+            && incoming().activeUsers >= existing().activeUsers
+            && incoming().templateRuled <= existing().templateRuled + 1
+            && incoming().templateRuled >= existing().templateRuled
+            && incoming().templateBlank <= existing().templateBlank + 1
+            && incoming().templateBlank >= existing().templateBlank
+            && incoming().templateGrid <= existing().templateGrid + 1
+            && incoming().templateGrid >= existing().templateGrid
+            && incoming().templateDotted <= existing().templateDotted + 1
+            && incoming().templateDotted >= existing().templateDotted
+            && incoming().templateCornell <= existing().templateCornell + 1
+            && incoming().templateCornell >= existing().templateCornell
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'registrations', 'notebooksCreated', 'pagesAdded', 'pdfExports',
+              'activeUsers', 'templateRuled', 'templateBlank', 'templateGrid',
+              'templateDotted', 'templateCornell', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // --- Immutable Append-Only Admin Audit Logs ---
+    match /adminLogs/{logId} {
+      allow get: if isValidId(logId) && isAnyAdmin();
+      allow list: if isAnyAdmin();
+      allow create: if isAnyAdmin()
+        && isValidId(logId)
+        && isValidAdminLog(incoming(), logId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
     }
   }
 }
