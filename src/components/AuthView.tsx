@@ -18,6 +18,7 @@ type AuthMode = 'google' | 'login' | 'signup' | 'reset';
 interface AuthViewProps {
   initialMode?: 'login' | 'signup';
   registrationEnabled?: boolean;
+  googleSignInEnabled?: boolean;
   maintenanceMode?: boolean;
   onBackToHome?: () => void;
 }
@@ -25,11 +26,16 @@ interface AuthViewProps {
 export const AuthView: React.FC<AuthViewProps> = ({
   initialMode = 'login',
   registrationEnabled = true,
+  googleSignInEnabled = true,
   maintenanceMode = false,
   onBackToHome,
 }) => {
   const [mode, setMode] = useState<AuthMode>(
-    initialMode === 'signup' && registrationEnabled ? 'signup' : 'google'
+    initialMode === 'signup' && registrationEnabled
+      ? 'signup'
+      : googleSignInEnabled
+      ? 'google'
+      : 'login'
   );
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -178,31 +184,39 @@ export const AuthView: React.FC<AuthViewProps> = ({
           )}
 
           {/* Primary Google Sign-In */}
-          <button
-            type="button"
-            onClick={handleGoogle}
-            disabled={busy}
-            className="w-full h-11 px-4 rounded-lg bg-[#1E3A5F] hover:bg-[#172D4B] disabled:opacity-60 text-white font-medium text-sm flex items-center justify-center gap-3 transition-colors shadow-sm whitespace-nowrap"
-          >
-            {busy && mode === 'google' ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="#FFFFFF"
-                  d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81Z"
-                />
-              </svg>
-            )}
-            Continue with Google
-          </button>
+          {googleSignInEnabled ? (
+            <>
+              <button
+                type="button"
+                onClick={handleGoogle}
+                disabled={busy}
+                className="w-full h-11 px-4 rounded-lg bg-[#1E3A5F] hover:bg-[#172D4B] disabled:opacity-60 text-white font-medium text-sm flex items-center justify-center gap-3 transition-colors shadow-sm whitespace-nowrap"
+              >
+                {busy && mode === 'google' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#FFFFFF"
+                      d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81Z"
+                    />
+                  </svg>
+                )}
+                Continue with Google
+              </button>
 
-          {/* Subtle divider + Email options */}
-          <div className="my-6 flex items-center gap-3 text-xs text-slate-400">
-            <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
-            <span>or use email</span>
-            <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
-          </div>
+              {/* Subtle divider + Email options */}
+              <div className="my-6 flex items-center gap-3 text-xs text-slate-400">
+                <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+                <span>or use email</span>
+                <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+              </div>
+            </>
+          ) : (
+            <div className="mb-5 p-3 rounded-lg bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300">
+              Google Sign-In is temporarily paused. Please sign in with your email and password below.
+            </div>
+          )}
 
           <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/70 rounded-lg mb-4">
             {(

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Check, FileText, LogOut, Monitor, Moon, Sun } from 'lucide-react';
+import { Check, FileText, LogOut, MessageSquare, Monitor, Moon, Send, Sun } from 'lucide-react';
 import {
+  FeedbackCategory,
   FONT_FAMILIES,
   NOTEBOOK_TEMPLATES,
   NotebookTemplate,
@@ -29,6 +30,11 @@ interface Props {
     defaultPaperSize: PaperSize;
   }) => Promise<void>;
   onSignOut: () => void;
+  onSubmitFeedback?: (input: {
+    subject: string;
+    message: string;
+    category: FeedbackCategory;
+  }) => Promise<void>;
 }
 
 export const SettingsView: React.FC<Props> = ({
@@ -36,6 +42,7 @@ export const SettingsView: React.FC<Props> = ({
   userEmail,
   onSaveProfile,
   onSignOut,
+  onSubmitFeedback,
 }) => {
   const { theme, setTheme, paperAppearance, setPaperAppearance } = useTheme();
   const [displayName, setDisplayName] = useState(profile?.displayName || '');
@@ -55,6 +62,11 @@ export const SettingsView: React.FC<Props> = ({
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fbCategory, setFbCategory] = useState<FeedbackCategory>('bug');
+  const [fbSubject, setFbSubject] = useState('');
+  const [fbMessage, setFbMessage] = useState('');
+  const [fbBusy, setFbBusy] = useState(false);
+  const [fbStatus, setFbStatus] = useState<string | null>(null);
 
   useEffect(() => {
     if (!profile) return;
@@ -96,6 +108,31 @@ export const SettingsView: React.FC<Props> = ({
       setError(err instanceof Error ? err.message : 'Failed to save preferences.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleFeedbackSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSubmitFeedback) return;
+    if (!fbSubject.trim() || !fbMessage.trim()) {
+      setFbStatus('Please enter both a subject and message.');
+      return;
+    }
+    setFbBusy(true);
+    setFbStatus(null);
+    try {
+      await onSubmitFeedback({
+        subject: fbSubject.trim(),
+        message: fbMessage.trim(),
+        category: fbCategory,
+      });
+      setFbSubject('');
+      setFbMessage('');
+      setFbStatus('Thanks! Your message has been sent to the CopyBook support team.');
+    } catch (err) {
+      setFbStatus(err instanceof Error ? err.message : 'Unable to send feedback right now.');
+    } finally {
+      setFbBusy(false);
     }
   };
 
@@ -381,6 +418,81 @@ export const SettingsView: React.FC<Props> = ({
         </div>
         <PWAInstallButton variant="outline" label="Install App" className="shrink-0" />
       </section>
+
+      {/* Feedback & Support */}
+      {onSubmitFeedback && (
+        <section className="bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+          <div className="flex items-start gap-2.5">
+            <MessageSquare className="w-5 h-5 text-[#1E3A5F] dark:text-blue-400 shrink-0 mt-0.5" />
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                Feedback &amp; Support
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Report a bug, suggest a study feature, or ask for help with your account.
+              </p>
+            </div>
+          </div>
+          <form onSubmit={handleFeedbackSubmit} className="space-y-3.5">
+            <div className="grid sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Category
+                </label>
+                <select
+                  value={fbCategory}
+                  onChange={(e) => setFbCategory(e.target.value as FeedbackCategory)}
+                  className="w-full h-10 px-3 rounded-lg bg-white dark:bg-[#0D1117] border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white"
+                >
+                  <option value="bug">Bug report</option>
+                  <option value="feature">Feature request</option>
+                  <option value="pdf">PDF export issue</option>
+                  <option value="sync">Offline sync</option>
+                  <option value="account">Account help</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Subject
+                </label>
+                <input
+                  type="text"
+                  maxLength={140}
+                  value={fbSubject}
+                  onChange={(e) => setFbSubject(e.target.value)}
+                  placeholder="Short summary of your message"
+                  className="w-full h-10 px-3 rounded-lg bg-white dark:bg-[#0D1117] border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Message
+              </label>
+              <textarea
+                rows={3}
+                maxLength={2000}
+                value={fbMessage}
+                onChange={(e) => setFbMessage(e.target.value)}
+                placeholder="Tell us what happened or how we can make CopyBook better..."
+                className="w-full px-3 py-2 rounded-lg bg-white dark:bg-[#0D1117] border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white"
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs text-slate-500 dark:text-slate-400">{fbStatus || ''}</span>
+              <button
+                type="submit"
+                disabled={fbBusy}
+                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-xs font-medium disabled:opacity-60"
+              >
+                <Send className="w-3.5 h-3.5" />
+                {fbBusy ? 'Sending...' : 'Send Feedback'}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
 
       {/* Account Management */}
       <section className="bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

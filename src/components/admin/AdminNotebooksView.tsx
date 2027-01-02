@@ -1,6 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2, Lock, Search } from 'lucide-react';
-import { fetchNotebookIndexList } from '../../lib/adminService';
+import {
+  estimateNotebookStorageKb,
+  fetchNotebookIndexList,
+  formatStorageSize,
+} from '../../lib/adminService';
 import { formatRelativeTime, timestampToMs } from '../../lib/notebookService';
 import { NotebookIndexRecord, NotebookTemplate } from '../../types/notebook';
 
@@ -47,6 +51,15 @@ export const AdminNotebooksView: React.FC = () => {
     });
   }, [notebooks, search, templateFilter]);
 
+  const totalStorageKb = useMemo(
+    () =>
+      filtered.reduce(
+        (sum, n) => sum + estimateNotebookStorageKb(n.pageCount, n.paperSize),
+        0
+      ),
+    [filtered]
+  );
+
   const formatDate = (ts: unknown) => {
     const ms = timestampToMs(ts);
     if (!ms) return '—';
@@ -90,6 +103,9 @@ export const AdminNotebooksView: React.FC = () => {
           <option value="dotted">Dotted</option>
           <option value="cornell">Cornell</option>
         </select>
+        <div className="h-10 px-3.5 rounded-lg bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 flex items-center text-xs font-mono-num text-slate-600 dark:text-slate-300 whitespace-nowrap">
+          Est. total: {formatStorageSize(totalStorageKb)}
+        </div>
       </div>
 
       {error && (
@@ -118,6 +134,7 @@ export const AdminNotebooksView: React.FC = () => {
                   <th className="py-3 px-4 font-medium">Subject</th>
                   <th className="py-3 px-4 font-medium">Template</th>
                   <th className="py-3 px-4 font-medium text-right">Pages</th>
+                  <th className="py-3 px-4 font-medium text-right">Est. Storage</th>
                   <th className="py-3 px-4 font-medium">Created</th>
                   <th className="py-3 px-4 font-medium">Updated</th>
                 </tr>
@@ -147,6 +164,9 @@ export const AdminNotebooksView: React.FC = () => {
                     <td className="py-3 px-4 text-right font-mono-num text-slate-700 dark:text-slate-300">
                       {n.pageCount}
                     </td>
+                    <td className="py-3 px-4 text-right font-mono-num text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      {formatStorageSize(estimateNotebookStorageKb(n.pageCount, n.paperSize))}
+                    </td>
                     <td className="py-3 px-4 text-xs font-mono-num text-slate-500 dark:text-slate-400 whitespace-nowrap">
                       {formatDate(n.createdAt)}
                     </td>
@@ -170,7 +190,9 @@ export const AdminNotebooksView: React.FC = () => {
                   {n.subject} · {n.ownerName} ({n.ownerEmail})
                 </div>
                 <div className="text-[11px] font-mono-num text-slate-400">
-                  {n.template} · {n.paperSize} · {n.pageCount} pages · {formatRelativeTime(n.updatedAt)}
+                  {n.template} · {n.paperSize} · {n.pageCount} pages ·{' '}
+                  {formatStorageSize(estimateNotebookStorageKb(n.pageCount, n.paperSize))} ·{' '}
+                  {formatRelativeTime(n.updatedAt)}
                 </div>
               </div>
             ))}

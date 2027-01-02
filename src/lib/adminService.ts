@@ -24,9 +24,17 @@ import {
   AnalyticsDailyRecord,
   Announcement,
   AppSettings,
+  FeatureFlagsConfig,
+  FeedbackCategory,
+  FeedbackPriority,
+  FeedbackStatus,
+  FeedbackTicket,
+  MaintenanceConfig,
+  MaintenanceHistoryEntry,
   Notebook,
   NotebookIndexRecord,
   NotebookTemplate,
+  PaperSize,
   UserAccountStatus,
   UserProfile,
   UserSummary,
@@ -42,7 +50,65 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   registrationEnabled: true,
   supportEmail: 'support@copybook.app',
   supportUrl: '',
+  logoUrl: '',
+  faviconUrl: '',
+  defaultTheme: 'system',
+  appVersion: '2.4.0',
 };
+
+export const DEFAULT_MAINTENANCE_CONFIG: MaintenanceConfig = {
+  entireApp: false,
+  emergencyEnabled: false,
+  scheduledEnabled: false,
+  scheduledStartAt: '',
+  scheduledEndAt: '',
+  durationMinutes: 60,
+  heading: 'CopyBook is getting an upgrade!',
+  description:
+    "We're making CopyBook better for your study experience. Our team is working on improvements. Please check back soon.",
+  announcement: '',
+  supportEmail: 'support@copybook.app',
+  supportUrl: '',
+  allowReadOnlyNotebooks: false,
+  bypassEmails: [],
+  scopes: {
+    entireApp: false,
+    studentDashboard: false,
+    notebookEditor: false,
+    registrations: false,
+    pdfExports: false,
+    landingPage: false,
+  },
+  reason: '',
+};
+
+export const DEFAULT_FEATURE_FLAGS: FeatureFlagsConfig = {
+  newUserRegistration: true,
+  googleSignIn: true,
+  notebookCreation: true,
+  notebookEditing: true,
+  pdfExports: true,
+  imageUploads: true,
+  offlineSync: true,
+  pwaInstallPrompts: true,
+  publicSharing: false,
+  announcements: true,
+};
+
+/**
+ * Estimates storage from real notebook metadata (page count & paper size) without reading private note bodies.
+ */
+export function estimateNotebookStorageKb(pageCount: number, paperSize: PaperSize = 'A4'): number {
+  const perPageKb = paperSize === 'A4' ? 18 : paperSize === 'Letter' ? 17 : 14;
+  return Math.max(1, Math.round(pageCount || 1)) * perPageKb;
+}
+
+export function formatStorageSize(kb: number): string {
+  if (kb < 1024) return `${kb} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(1)} MB`;
+  return `${(mb / 1024).toFixed(2)} GB`;
+}
 
 const BOOTSTRAP_SUPER_ADMIN_EMAIL = 'sahil265064@gmail.com';
 
@@ -416,6 +482,10 @@ export async function saveAppSettings(
     registrationEnabled: Boolean(updates.registrationEnabled),
     supportEmail: updates.supportEmail.trim().slice(0, 160),
     supportUrl: updates.supportUrl.trim().slice(0, 300),
+    logoUrl: (updates.logoUrl || '').trim().slice(0, 500),
+    faviconUrl: (updates.faviconUrl || '').trim().slice(0, 500),
+    defaultTheme: updates.defaultTheme || 'system',
+    appVersion: (updates.appVersion || '2.4.0').trim().slice(0, 40),
     updatedBy: admin.uid,
     updatedAt: serverTimestamp(),
   };
@@ -424,9 +494,207 @@ export async function saveAppSettings(
     action: 'SETTINGS_UPDATED',
     targetType: 'settings',
     targetId: 'global',
-    summary: `Updated global settings (maintenance: ${payload.maintenanceMode ? 'ON' : 'OFF'}, registration: ${payload.registrationEnabled ? 'ON' : 'OFF'}).`,
+    summary: `Updated global settings (maintenance: ${payload.maintenanceMode ? 'ON' : 'OFF'}, registration: ${payload.registrationEnabled ? 'ON' : 'OFF'}, theme: ${payload.defaultTheme}).`,
   });
   return { ...payload, updatedAt: new Date() };
+}
+
+// ---------- Maintenance Configuration & History ----------
+
+export async function fetchMaintenanceConfig(): Promise<MaintenanceConfig> {
+  try {
+    const snap = await getDoc(doc(db, 'maintenanceConfig', 'global'));
+    if (!snap.exists()) return DEFAULT_MAINTENANCE_CONFIG;
+    const raw = snap.data() as Partial<MaintenanceConfig>;
+    return {
+      ...DEFAULT_MAINTENANCE_CONFIG,
+      ...raw,
+      scopes: { ...DEFAULT_MAINTENANCE_CONFIG.scopes, ...(raw.scopes || {}) },
+      bypassEmails: Array.isArray(raw.bypassEmails) ? raw.bypassEmails : [],
+    };
+  } catch {
+    return DEFAULT_MAINTENANCE_CONFIG;
+  }
+}
+
+export async function saveMaintenanceConfig(
+  admin: { uid: string; email: string; role: AdminRole },
+  config: Omit<MaintenanceConfig, 'updatedAt' | 'updatedBy'>,
+  historyAction: MaintenanceHistoryEntry['action'],
+  summary: string
+): Promise<MaintenanceConfig> {
+  const sanitized = {
+    entireApp: Boolean(config.entireApp),
+    emergencyEnabled: Boolean(config.emergencyEnabled),
+    scheduledEnabled: Boolean(config.scheduledEnabled),
+    scheduledStartAt: (config.scheduledStartAt || '').slice(0, 40),
+    scheduledEndAt: (config.scheduledEndAt || '').slice(0, 40),
+    durationMinutes: Math.max(5, Math.min(10080, Math.round(config.durationMinutes || 60))),
+    heading: config.heading.trim().slice(0, 140) || DEFAULT_MAINTENANCE_CONFIG.heading,
+    description: config.description.trim().slice(0, 500),
+    announcement: config.announcement.trim().slice(0, 300),
+    supportEmail: config.supportEmail.trim().slice(0, 160),
+    supportUrl: config.supportUrl.trim().slice(0, 300),
+    allowReadOnlyNotebooks: Boolean(config.allowReadOnlyNotebooks),
+    bypassEmails: config.bypassEmails
+      .map((e) => e.trim().toLowerCase())
+      .filter((e) => e.includes('@'))
+      .slice(0, 50),
+    scopes: {
+      entireApp: Boolean(config.entireApp),
+      studentDashboard: Boolean(config.scopes.studentDashboard),
+      notebookEditor: Boolean(config.scopes.notebookEditor),
+      registrations: Boolean(config.scopes.registrations),
+      pdfExports: Boolean(config.scopes.pdfExports),
+      landingPage: Boolean(config.scopes.landingPage),
+    },
+    reason: config.reason.trim().slice(0, 300),
+    updatedBy: admin.uid,
+  };
+
+  await setDoc(doc(db, 'maintenanceConfig', 'global'), {
+    ...sanitized,
+    updatedAt: serverTimestamp(),
+  });
+
+  // Also keep immutable maintenanceHistory log
+  const historyId = generateSafeId('mnt');
+  await setDoc(doc(db, 'maintenanceHistory', historyId), {
+    id: historyId,
+    action: historyAction,
+    actorUid: admin.uid,
+    actorEmail: (admin.email || '').slice(0, 200),
+    reason: sanitized.reason || 'Administrative update',
+    summary: summary.slice(0, 400),
+    startTime: sanitized.scheduledStartAt,
+    endTime: sanitized.scheduledEndAt,
+    createdAt: serverTimestamp(),
+  });
+
+  await logAdminAction(admin, {
+    action: `MAINTENANCE_${historyAction}`,
+    targetType: 'maintenance',
+    targetId: 'global',
+    summary: summary.slice(0, 400),
+  });
+
+  return { ...sanitized, updatedAt: new Date() };
+}
+
+export async function fetchMaintenanceHistory(maxRows = 50): Promise<MaintenanceHistoryEntry[]> {
+  try {
+    const q = query(
+      collection(db, 'maintenanceHistory'),
+      orderBy('createdAt', 'desc'),
+      limit(Math.min(maxRows, 100))
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as MaintenanceHistoryEntry);
+  } catch {
+    return [];
+  }
+}
+
+// ---------- Feature Flags ----------
+
+export async function fetchFeatureFlags(): Promise<FeatureFlagsConfig> {
+  try {
+    const snap = await getDoc(doc(db, 'featureFlags', 'global'));
+    if (!snap.exists()) return DEFAULT_FEATURE_FLAGS;
+    return { ...DEFAULT_FEATURE_FLAGS, ...(snap.data() as Partial<FeatureFlagsConfig>) };
+  } catch {
+    return DEFAULT_FEATURE_FLAGS;
+  }
+}
+
+export async function saveFeatureFlags(
+  admin: { uid: string; email: string; role: AdminRole },
+  flags: Omit<FeatureFlagsConfig, 'updatedAt' | 'updatedBy'>
+): Promise<FeatureFlagsConfig> {
+  const sanitized = {
+    newUserRegistration: Boolean(flags.newUserRegistration),
+    googleSignIn: Boolean(flags.googleSignIn),
+    notebookCreation: Boolean(flags.notebookCreation),
+    notebookEditing: Boolean(flags.notebookEditing),
+    pdfExports: Boolean(flags.pdfExports),
+    imageUploads: Boolean(flags.imageUploads),
+    offlineSync: Boolean(flags.offlineSync),
+    pwaInstallPrompts: Boolean(flags.pwaInstallPrompts),
+    publicSharing: Boolean(flags.publicSharing),
+    announcements: Boolean(flags.announcements),
+    updatedBy: admin.uid,
+  };
+  await setDoc(doc(db, 'featureFlags', 'global'), {
+    ...sanitized,
+    updatedAt: serverTimestamp(),
+  });
+  await logAdminAction(admin, {
+    action: 'FEATURES_UPDATED',
+    targetType: 'feature',
+    targetId: 'global',
+    summary: `Updated feature flags (PDF: ${sanitized.pdfExports ? 'ON' : 'OFF'}, signup: ${sanitized.newUserRegistration ? 'ON' : 'OFF'}, editor: ${sanitized.notebookEditing ? 'ON' : 'OFF'}).`,
+  });
+  return { ...sanitized, updatedAt: new Date() };
+}
+
+// ---------- Feedback & Support Tickets ----------
+
+export async function submitFeedbackTicket(
+  user: User,
+  input: { subject: string; message: string; category: FeedbackCategory }
+): Promise<FeedbackTicket> {
+  const id = generateSafeId('fb');
+  const payload = {
+    id,
+    ownerId: user.uid,
+    userEmail: (user.email || '').slice(0, 200),
+    userName: (user.displayName || user.email?.split('@')[0] || 'Student').slice(0, 120),
+    subject: input.subject.trim().slice(0, 140),
+    message: input.message.trim().slice(0, 2000),
+    category: input.category,
+    priority: 'medium' as FeedbackPriority,
+    status: 'new' as FeedbackStatus,
+    internalNotes: '',
+  };
+  await setDoc(doc(db, 'feedbackTickets', id), {
+    ...payload,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return { ...payload, createdAt: new Date(), updatedAt: new Date() };
+}
+
+export async function fetchFeedbackTickets(maxRows = 150): Promise<FeedbackTicket[]> {
+  const q = query(collection(db, 'feedbackTickets'), limit(Math.min(maxRows, 250)));
+  const snap = await getDocs(q);
+  return snap.docs
+    .map((d) => d.data() as FeedbackTicket)
+    .sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
+}
+
+export async function updateFeedbackTicket(
+  admin: { uid: string; email: string; role: AdminRole },
+  ticket: FeedbackTicket,
+  updates: {
+    category: FeedbackCategory;
+    priority: FeedbackPriority;
+    status: FeedbackStatus;
+    internalNotes: string;
+  }
+): Promise<void> {
+  await updateDoc(doc(db, 'feedbackTickets', ticket.id), {
+    category: updates.category,
+    priority: updates.priority,
+    status: updates.status,
+    internalNotes: updates.internalNotes.trim().slice(0, 1500),
+    updatedAt: serverTimestamp(),
+  });
+  await logAdminAction(admin, {
+    action: 'FEEDBACK_UPDATED',
+    targetType: 'feedback',
+    targetId: ticket.id,
+    summary: `Updated support ticket "${ticket.subject}" → status: ${updates.status}, priority: ${updates.priority}.`,
+  });
 }
 
 // ---------- Announcements ----------
@@ -439,10 +707,15 @@ export async function fetchPublishedAnnouncements(): Promise<Announcement[]> {
       limit(20)
     );
     const snap = await getDocs(q);
+    const now = Date.now();
     return snap.docs
       .map((d) => d.data() as Announcement)
-      .filter((a) => !a.scheduledFor || new Date(a.scheduledFor).getTime() <= Date.now())
-      .sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
+      .filter((a) => !a.scheduledFor || new Date(a.scheduledFor).getTime() <= now)
+      .filter((a) => !a.expiresAt || new Date(a.expiresAt).getTime() > now)
+      .sort((a, b) => {
+        if (Boolean(b.important) !== Boolean(a.important)) return b.important ? 1 : -1;
+        return toMs(b.createdAt) - toMs(a.createdAt);
+      });
   } catch {
     return [];
   }
@@ -466,6 +739,8 @@ export async function saveAnnouncement(
     published: boolean;
     audience: Announcement['audience'];
     scheduledFor?: string;
+    expiresAt?: string;
+    important?: boolean;
   }
 ): Promise<Announcement> {
   const isEdit = Boolean(input.id);
@@ -480,6 +755,8 @@ export async function saveAnnouncement(
       published: Boolean(input.published),
       audience: input.audience,
       scheduledFor: (input.scheduledFor || '').slice(0, 40),
+      expiresAt: (input.expiresAt || '').slice(0, 40),
+      important: Boolean(input.important),
       updatedAt: serverTimestamp(),
     });
     await logAdminAction(admin, {
@@ -500,6 +777,8 @@ export async function saveAnnouncement(
     published: Boolean(input.published),
     audience: input.audience,
     scheduledFor: (input.scheduledFor || '').slice(0, 40),
+    expiresAt: (input.expiresAt || '').slice(0, 40),
+    important: Boolean(input.important),
     authorUid: admin.uid,
     authorName: (admin.name || admin.email || 'Admin').slice(0, 120),
   };
@@ -642,6 +921,7 @@ export interface OverviewMetrics {
   totalNotebooks: number;
   totalPages: number;
   totalPdfExports: number;
+  estimatedStorageKb: number;
   newRegistrationsToday: number;
   newRegistrationsWeek: number;
   newRegistrationsMonth: number;
@@ -716,6 +996,10 @@ export async function fetchAdminOverview(): Promise<{
   const totalPagesFromNb = notebooks.reduce((s, n) => s + (n.pageCount || 1), 0);
   const totalPagesFromUsers = users.reduce((s, u) => s + (u.pageCount || 0), 0);
   const totalPdfExports = users.reduce((s, u) => s + (u.pdfExportCount || 0), 0);
+  const estimatedStorageKb = notebooks.reduce(
+    (s, n) => s + estimateNotebookStorageKb(n.pageCount, n.paperSize),
+    0
+  );
 
   const templateCounts: Record<NotebookTemplate, number> = {
     ruled: 0,
@@ -742,6 +1026,7 @@ export async function fetchAdminOverview(): Promise<{
       totalNotebooks: nbCountSnap ? nbCountSnap.data().count : notebooks.length,
       totalPages: Math.max(totalPagesFromNb, totalPagesFromUsers),
       totalPdfExports,
+      estimatedStorageKb,
       newRegistrationsToday: today?.registrations || 0,
       newRegistrationsWeek: last7.reduce((s, d) => s + d.registrations, 0),
       newRegistrationsMonth: series30.reduce((s, d) => s + d.registrations, 0),

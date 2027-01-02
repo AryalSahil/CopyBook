@@ -75,11 +75,15 @@ import { DocumentAnalyzerDrawer } from './DocumentAnalyzerDrawer';
 import { PdfExportModal } from './PdfExportModal';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { useTheme } from '../hooks/useTheme';
+import { authorizePdfExport } from '../lib/adminAuthClient';
 import { PaperAppearanceMenu, ThemeToggle } from './ThemeToggle';
 
 interface Props {
   uid: string;
   notebook: Notebook;
+  readOnly?: boolean;
+  pdfExportEnabled?: boolean;
+  imageUploadsEnabled?: boolean;
   onBack: () => void;
   onNotebookUpdated: (updated: Notebook) => void;
   onEditNotebookDetails: (nb: Notebook) => void;
@@ -201,6 +205,9 @@ function snapBlocksToGrid(editorEl: HTMLElement | null) {
 export const NotebookEditor: React.FC<Props> = ({
   uid,
   notebook,
+  readOnly = false,
+  pdfExportEnabled = true,
+  imageUploadsEnabled = true,
   onBack,
   onNotebookUpdated,
   onEditNotebookDetails,
@@ -1535,13 +1542,31 @@ export const NotebookEditor: React.FC<Props> = ({
             <span className="hidden sm:inline">Analyze Doc</span>
           </button>
 
+          {readOnly && (
+            <span className="hidden md:inline-flex items-center h-9 px-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 text-xs font-medium text-amber-800 dark:text-amber-300 whitespace-nowrap">
+              Read-only mode
+            </span>
+          )}
+
           <button
             type="button"
+            disabled={!pdfExportEnabled}
             onClick={async () => {
-              await flushAllDirtyPages();
+              if (!pdfExportEnabled) {
+                showToast('PDF exports are currently paused.');
+                return;
+              }
+              if (!readOnly) {
+                await flushAllDirtyPages();
+              }
+              const authz = await authorizePdfExport();
+              if (!authz.allowed) {
+                showToast(authz.error || 'PDF exports are temporarily paused.');
+                return;
+              }
               setShowPdfModal(true);
             }}
-            className="inline-flex items-center gap-1.5 h-9 px-3 sm:px-3.5 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-xs font-medium transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 h-9 px-3 sm:px-3.5 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] disabled:opacity-50 text-white text-xs font-medium transition-colors whitespace-nowrap"
           >
             <FileDown className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Export PDF</span>
@@ -1683,8 +1708,12 @@ export const NotebookEditor: React.FC<Props> = ({
         />
         <ToolbarBtn
           icon={ImageIcon}
-          title="Insert image"
+          title={imageUploadsEnabled && !readOnly ? 'Insert image' : 'Image uploads paused'}
           onClick={() => {
+            if (readOnly || !imageUploadsEnabled) {
+              showToast(readOnly ? 'Editing is paused (read-only mode).' : 'Image uploads are currently paused.');
+              return;
+            }
             saveSelection();
             setShowImageModal(true);
           }}
@@ -2080,7 +2109,7 @@ export const NotebookEditor: React.FC<Props> = ({
                               ref={(el) => {
                                 cueRefs.current[pg.id] = el;
                               }}
-                              contentEditable
+                              contentEditable={!readOnly}
                               suppressContentEditableWarning
                               data-placeholder="Key terms, questions..."
                               onInput={() => handleFieldInput(pg.id, idx, 'cueHtml')}
@@ -2107,7 +2136,7 @@ export const NotebookEditor: React.FC<Props> = ({
                               ref={(el) => {
                                 editorRefs.current[pg.id] = el;
                               }}
-                              contentEditable
+                              contentEditable={!readOnly}
                               suppressContentEditableWarning
                               data-placeholder={idx === 0 ? 'Write your main lecture notes here...' : ''}
                               onInput={() => handleFieldInput(pg.id, idx, 'contentHtml')}
@@ -2140,7 +2169,7 @@ export const NotebookEditor: React.FC<Props> = ({
                             ref={(el) => {
                               summaryRefs.current[pg.id] = el;
                             }}
-                            contentEditable
+                            contentEditable={!readOnly}
                             suppressContentEditableWarning
                             data-placeholder="Synthesize the main takeaway of this page in 2–3 sentences..."
                             onInput={() => handleFieldInput(pg.id, idx, 'summaryHtml')}
@@ -2172,7 +2201,7 @@ export const NotebookEditor: React.FC<Props> = ({
                           ref={(el) => {
                             editorRefs.current[pg.id] = el;
                           }}
-                          contentEditable
+                          contentEditable={!readOnly}
                           suppressContentEditableWarning
                           data-placeholder={
                             idx === 0

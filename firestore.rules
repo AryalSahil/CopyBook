@@ -282,6 +282,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'appName', 'appDescription', 'landingAnnouncement', 'globalBanner',
           'maintenanceMode', 'registrationEnabled', 'supportEmail', 'supportUrl',
+          'logoUrl', 'faviconUrl', 'defaultTheme', 'appVersion',
           'updatedBy', 'updatedAt'
         ])
         && data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 80
@@ -292,7 +293,114 @@ service cloud.firestore {
         && data.registrationEnabled is bool
         && data.supportEmail is string && data.supportEmail.size() <= 160
         && data.supportUrl is string && data.supportUrl.size() <= 300
+        && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 500))
+        && (!('faviconUrl' in data) || (data.faviconUrl is string && data.faviconUrl.size() <= 500))
+        && (!('defaultTheme' in data) || isValidTheme(data.defaultTheme))
+        && (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 40))
         && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMaintenanceConfig(data) {
+      return data.keys().hasAll([
+          'entireApp', 'emergencyEnabled', 'scheduledEnabled', 'scheduledStartAt',
+          'scheduledEndAt', 'durationMinutes', 'heading', 'description',
+          'announcement', 'supportEmail', 'supportUrl', 'allowReadOnlyNotebooks',
+          'bypassEmails', 'scopes', 'reason', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'entireApp', 'emergencyEnabled', 'scheduledEnabled', 'scheduledStartAt',
+          'scheduledEndAt', 'durationMinutes', 'heading', 'description',
+          'announcement', 'supportEmail', 'supportUrl', 'allowReadOnlyNotebooks',
+          'bypassEmails', 'scopes', 'reason', 'updatedBy', 'updatedAt'
+        ])
+        && data.entireApp is bool
+        && data.emergencyEnabled is bool
+        && data.scheduledEnabled is bool
+        && data.scheduledStartAt is string && data.scheduledStartAt.size() <= 40
+        && data.scheduledEndAt is string && data.scheduledEndAt.size() <= 40
+        && (data.durationMinutes is number) && data.durationMinutes >= 5 && data.durationMinutes <= 10080
+        && data.heading is string && data.heading.size() >= 1 && data.heading.size() <= 140
+        && data.description is string && data.description.size() <= 500
+        && data.announcement is string && data.announcement.size() <= 300
+        && data.supportEmail is string && data.supportEmail.size() <= 160
+        && data.supportUrl is string && data.supportUrl.size() <= 300
+        && data.allowReadOnlyNotebooks is bool
+        && data.bypassEmails is list && data.bypassEmails.size() <= 50
+        && data.scopes is map
+        && data.scopes.keys().hasOnly(['entireApp', 'studentDashboard', 'notebookEditor', 'registrations', 'pdfExports', 'landingPage'])
+        && data.reason is string && data.reason.size() <= 300
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMaintenanceHistory(data, historyId) {
+      return data.keys().hasAll([
+          'id', 'action', 'actorUid', 'actorEmail', 'reason',
+          'summary', 'startTime', 'endTime', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'action', 'actorUid', 'actorEmail', 'reason',
+          'summary', 'startTime', 'endTime', 'createdAt'
+        ])
+        && data.id == historyId
+        && isValidId(data.id)
+        && data.action in ['ENABLED', 'DISABLED', 'SCHEDULED', 'CANCELLED', 'EMERGENCY_ENABLED', 'UPDATED']
+        && data.actorUid == request.auth.uid
+        && data.actorEmail is string && data.actorEmail.size() <= 200
+        && data.reason is string && data.reason.size() <= 300
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400
+        && data.startTime is string && data.startTime.size() <= 40
+        && data.endTime is string && data.endTime.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFeatureFlags(data) {
+      return data.keys().hasAll([
+          'newUserRegistration', 'googleSignIn', 'notebookCreation',
+          'notebookEditing', 'pdfExports', 'imageUploads', 'offlineSync',
+          'pwaInstallPrompts', 'publicSharing', 'announcements', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'newUserRegistration', 'googleSignIn', 'notebookCreation',
+          'notebookEditing', 'pdfExports', 'imageUploads', 'offlineSync',
+          'pwaInstallPrompts', 'publicSharing', 'announcements', 'updatedBy', 'updatedAt'
+        ])
+        && data.newUserRegistration is bool
+        && data.googleSignIn is bool
+        && data.notebookCreation is bool
+        && data.notebookEditing is bool
+        && data.pdfExports is bool
+        && data.imageUploads is bool
+        && data.offlineSync is bool
+        && data.pwaInstallPrompts is bool
+        && data.publicSharing is bool
+        && data.announcements is bool
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFeedbackTicket(data, ticketId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'userEmail', 'userName', 'subject', 'message',
+          'category', 'priority', 'status', 'internalNotes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'userEmail', 'userName', 'subject', 'message',
+          'category', 'priority', 'status', 'internalNotes', 'createdAt', 'updatedAt'
+        ])
+        && data.id == ticketId
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.userEmail is string && data.userEmail.size() <= 200
+        && data.userName is string && data.userName.size() <= 120
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 140
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 2000
+        && data.category in ['bug', 'feature', 'account', 'pdf', 'sync', 'other']
+        && data.priority in ['low', 'medium', 'high', 'urgent']
+        && data.status in ['new', 'in_progress', 'resolved', 'closed']
+        && data.internalNotes is string && data.internalNotes.size() <= 1500
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -303,7 +411,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'title', 'body', 'severity', 'published', 'audience',
-          'scheduledFor', 'authorUid', 'authorName', 'createdAt', 'updatedAt'
+          'scheduledFor', 'expiresAt', 'important', 'authorUid', 'authorName', 'createdAt', 'updatedAt'
         ])
         && data.id == announcementId
         && isValidId(data.id)
@@ -313,6 +421,8 @@ service cloud.firestore {
         && data.published is bool
         && data.audience in ['all', 'students']
         && (!('scheduledFor' in data) || (data.scheduledFor is string && data.scheduledFor.size() <= 40))
+        && (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 40))
+        && (!('important' in data) || data.important is bool)
         && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
         && data.authorName is string && data.authorName.size() <= 120
         && data.createdAt is timestamp
@@ -360,7 +470,7 @@ service cloud.firestore {
         && data.adminEmail is string && data.adminEmail.size() <= 200
         && isValidAdminRole(data.adminRole)
         && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
-        && data.targetType in ['user', 'notebook', 'settings', 'announcement', 'admin', 'system']
+        && data.targetType in ['user', 'notebook', 'settings', 'announcement', 'admin', 'system', 'maintenance', 'feature', 'feedback', 'security']
         && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
         && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400
         && data.createdAt is timestamp;
@@ -597,9 +707,77 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'appName', 'appDescription', 'landingAnnouncement', 'globalBanner',
           'maintenanceMode', 'registrationEnabled', 'supportEmail', 'supportUrl',
+          'logoUrl', 'faviconUrl', 'defaultTheme', 'appVersion',
           'updatedBy', 'updatedAt'
         ]);
       allow delete: if false;
+    }
+
+    // --- Maintenance Configuration (public get of status/message, ADMIN/SUPER_ADMIN write) ---
+    match /maintenanceConfig/{docId} {
+      allow get: if docId == 'global';
+      allow list: if false;
+      allow create: if isAdminOrSuper()
+        && docId == 'global'
+        && isValidMaintenanceConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isAdminOrSuper()
+        && docId == 'global'
+        && isValidMaintenanceConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // --- Immutable Maintenance History ---
+    match /maintenanceHistory/{historyId} {
+      allow get: if isValidId(historyId) && isAnyAdmin();
+      allow list: if isAnyAdmin();
+      allow create: if isAdminOrSuper()
+        && isValidId(historyId)
+        && isValidMaintenanceHistory(incoming(), historyId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // --- Feature Flags (public get so clients know state, ADMIN/SUPER_ADMIN write) ---
+    match /featureFlags/{flagId} {
+      allow get: if flagId == 'global';
+      allow list: if false;
+      allow create: if isAdminOrSuper()
+        && flagId == 'global'
+        && isValidFeatureFlags(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isAdminOrSuper()
+        && flagId == 'global'
+        && isValidFeatureFlags(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // --- Feedback & Support Tickets ---
+    match /feedbackTickets/{ticketId} {
+      allow get: if isValidId(ticketId) && (isAnyAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid));
+      allow list: if isAnyAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(ticketId)
+        && isValidFeedbackTicket(incoming(), ticketId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'new'
+        && incoming().internalNotes == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdminOrSuper()
+        && isValidId(ticketId)
+        && isValidFeedbackTicket(incoming(), ticketId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'category', 'priority', 'status', 'internalNotes', 'updatedAt'
+        ]);
+      allow delete: if isSuperAdmin() && isValidId(ticketId);
     }
 
     // --- Announcements (students read published only; ADMIN/SUPER_ADMIN manage) ---
@@ -620,7 +798,8 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'body', 'severity', 'published', 'audience', 'scheduledFor', 'updatedAt'
+          'title', 'body', 'severity', 'published', 'audience',
+          'scheduledFor', 'expiresAt', 'important', 'updatedAt'
         ]);
       allow delete: if isAdminOrSuper() && isValidId(announcementId);
     }

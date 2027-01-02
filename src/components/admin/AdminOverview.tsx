@@ -10,17 +10,36 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, BookOpen, FileDown, FileText, Loader2, UserPlus, Users } from 'lucide-react';
-import { fetchAdminOverview, OverviewMetrics } from '../../lib/adminService';
+import {
+  Activity,
+  ArrowRight,
+  BookOpen,
+  FileDown,
+  FileText,
+  HardDrive,
+  Loader2,
+  UserPlus,
+  Users,
+  Wrench,
+} from 'lucide-react';
+import {
+  fetchAdminOverview,
+  formatStorageSize,
+  OverviewMetrics,
+} from '../../lib/adminService';
+import { PlatformStatusResponse } from '../../lib/adminAuthClient';
 import { formatRelativeTime } from '../../lib/notebookService';
 import { AdminLogEntry, UserSummary } from '../../types/notebook';
 import { useTheme } from '../../hooks/useTheme';
 
 interface Props {
-  onNavigateTab: (tab: 'users' | 'notebooks' | 'analytics' | 'logs') => void;
+  platformStatus?: PlatformStatusResponse | null;
+  onNavigateTab: (
+    tab: 'users' | 'notebooks' | 'analytics' | 'logs' | 'maintenance' | 'features'
+  ) => void;
 }
 
-export const AdminOverview: React.FC<Props> = ({ onNavigateTab }) => {
+export const AdminOverview: React.FC<Props> = ({ platformStatus, onNavigateTab }) => {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === 'dark';
 
@@ -86,14 +105,23 @@ export const AdminOverview: React.FC<Props> = ({ onNavigateTab }) => {
     { name: 'Cornell', count: metrics.templateCounts.cornell },
   ];
 
+  const maintenanceActive = Boolean(platformStatus?.maintenance?.active);
+  const emergencyActive = Boolean(platformStatus?.maintenance?.emergencyActive);
+  const scheduledUpcoming = Boolean(platformStatus?.maintenance?.scheduledUpcoming);
+
   const kpis = [
-    { label: 'Total Users', value: metrics.totalUsers, sub: `${metrics.activeUsersCount} active`, icon: Users },
-    { label: 'Total Notebooks', value: metrics.totalNotebooks, sub: `${metrics.totalPages} total pages`, icon: BookOpen },
-    { label: 'Total Pages', value: metrics.totalPages, sub: 'Across all copies', icon: FileText },
-    { label: 'PDF Exports', value: metrics.totalPdfExports, sub: 'Tracked downloads', icon: FileDown },
+    { label: 'Total Users', value: metrics.totalUsers.toLocaleString(), sub: `${metrics.activeUsersCount} active`, icon: Users },
+    { label: 'Total Notebooks', value: metrics.totalNotebooks.toLocaleString(), sub: `${metrics.totalPages} total pages`, icon: BookOpen },
+    { label: 'PDF Exports', value: metrics.totalPdfExports.toLocaleString(), sub: 'Tracked downloads', icon: FileDown },
     {
-      label: 'New Registrations',
-      value: metrics.newRegistrationsMonth,
+      label: 'Est. Storage',
+      value: formatStorageSize(metrics.estimatedStorageKb),
+      sub: `${metrics.totalPages} pages · metadata est.`,
+      icon: HardDrive,
+    },
+    {
+      label: 'New Users (30d)',
+      value: metrics.newRegistrationsMonth.toLocaleString(),
       sub: `${metrics.newRegistrationsToday} today · ${metrics.newRegistrationsWeek} / 7d`,
       icon: UserPlus,
     },
@@ -106,6 +134,66 @@ export const AdminOverview: React.FC<Props> = ({ onNavigateTab }) => {
 
   return (
     <div className="space-y-6">
+      {/* Live Platform Availability & Maintenance Strip */}
+      <div className="bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
+          <div className="flex items-center gap-2">
+            <Activity
+              className={`w-4 h-4 ${
+                maintenanceActive
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-emerald-600 dark:text-emerald-400'
+              }`}
+            />
+            <span className="text-slate-500 dark:text-slate-400">Availability:</span>
+            <span className="font-semibold text-slate-900 dark:text-white">
+              {emergencyActive
+                ? 'Emergency Maintenance'
+                : maintenanceActive
+                ? 'Paused for Maintenance'
+                : 'Operational'}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Wrench className="w-4 h-4 text-slate-400" />
+            <span className="text-slate-500 dark:text-slate-400">Maintenance:</span>
+            <span className="font-semibold text-slate-900 dark:text-white">
+              {emergencyActive
+                ? 'Emergency ON'
+                : maintenanceActive
+                ? 'Active'
+                : scheduledUpcoming
+                ? 'Scheduled'
+                : 'Off'}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <FileText className="w-4 h-4 text-slate-400" />
+            <span className="text-slate-500 dark:text-slate-400">Pages:</span>
+            <span className="font-mono-num font-semibold text-slate-900 dark:text-white">
+              {metrics.totalPages.toLocaleString()}
+            </span>
+          </div>
+        </div>
+        <div className="flex items-center gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => onNavigateTab('maintenance')}
+            className="text-xs font-medium text-[#1E3A5F] dark:text-blue-400 hover:underline whitespace-nowrap"
+          >
+            Maintenance Control
+          </button>
+          <span className="text-slate-300 dark:text-slate-700">·</span>
+          <button
+            type="button"
+            onClick={() => onNavigateTab('features')}
+            className="text-xs font-medium text-[#1E3A5F] dark:text-blue-400 hover:underline whitespace-nowrap"
+          >
+            Feature Flags
+          </button>
+        </div>
+      </div>
+
       {/* KPI Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
         {kpis.map(({ label, value, sub, icon: Icon }) => (
@@ -118,7 +206,7 @@ export const AdminOverview: React.FC<Props> = ({ onNavigateTab }) => {
               <Icon className="w-4 h-4 text-slate-400 dark:text-slate-500" />
             </div>
             <div className="font-mono-num text-2xl font-semibold text-slate-900 dark:text-white mt-2">
-              {value.toLocaleString()}
+              {value}
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{sub}</div>
           </div>

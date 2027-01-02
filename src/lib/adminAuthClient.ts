@@ -137,3 +137,191 @@ export async function logoutAdminSession(): Promise<void> {
     },
   }).catch(() => undefined);
 }
+
+export interface PlatformStatusResponse {
+  serverTime: number;
+  maintenance: {
+    active: boolean;
+    emergencyActive: boolean;
+    scheduledActive: boolean;
+    scheduledUpcoming: boolean;
+    scheduledStartAt: string;
+    scheduledEndAt: string;
+    durationMinutes: number;
+    heading: string;
+    description: string;
+    announcement: string;
+    supportEmail: string;
+    supportUrl: string;
+    allowReadOnlyNotebooks: boolean;
+    scopes: {
+      entireApp: boolean;
+      studentDashboard: boolean;
+      notebookEditor: boolean;
+      registrations: boolean;
+      pdfExports: boolean;
+      landingPage: boolean;
+    };
+    updatedAt: number;
+  };
+  features: {
+    newUserRegistration: boolean;
+    googleSignIn: boolean;
+    notebookCreation: boolean;
+    notebookEditing: boolean;
+    pdfExports: boolean;
+    imageUploads: boolean;
+    offlineSync: boolean;
+    pwaInstallPrompts: boolean;
+    publicSharing: boolean;
+    announcements: boolean;
+    updatedAt: number;
+  };
+  bypassAuthorized: boolean;
+  bypassSource: 'admin-session' | 'allowlist' | null;
+  appVersion: string;
+}
+
+export async function fetchPlatformStatus(idToken?: string): Promise<PlatformStatusResponse | null> {
+  try {
+    const headers: Record<string, string> = {};
+    if (idToken) headers.Authorization = `Bearer ${idToken}`;
+    const res = await fetch('/api/platform/status', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers,
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as PlatformStatusResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function authorizePdfExport(): Promise<{ allowed: boolean; error?: string }> {
+  try {
+    const res = await fetch('/api/pdf/authorize', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        ...CSRF_HEADER,
+      },
+    });
+    if (res.ok) return { allowed: true };
+    const data = await parseJsonSafe<{ error?: string }>(res);
+    return { allowed: false, error: data.error || 'PDF exports are currently unavailable.' };
+  } catch {
+    return { allowed: true };
+  }
+}
+
+export async function pushServerMaintenanceConfig(payload: Record<string, unknown>): Promise<boolean> {
+  try {
+    const res = await fetch('/api/admin/maintenance', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        ...CSRF_HEADER,
+      },
+      body: JSON.stringify(payload),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchServerMaintenanceConfig(): Promise<{
+  config: Record<string, unknown>;
+  effective: Record<string, unknown>;
+} | null> {
+  try {
+    const res = await fetch('/api/admin/maintenance', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as {
+      config: Record<string, unknown>;
+      effective: Record<string, unknown>;
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function pushServerFeatureFlags(payload: Record<string, unknown>): Promise<boolean> {
+  try {
+    const res = await fetch('/api/admin/features', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        ...CSRF_HEADER,
+      },
+      body: JSON.stringify(payload),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchSecurityEvents() {
+  const res = await fetch('/api/admin/security/logs', {
+    method: 'GET',
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  if (!res.ok) return [];
+  const data = await parseJsonSafe<{ events?: Array<{
+    id: string;
+    action: string;
+    summary: string;
+    ip: string;
+    userAgent: string;
+    createdAt: number;
+  }> }>(res);
+  return data.events || [];
+}
+
+export async function fetchActiveAdminSessions() {
+  const res = await fetch('/api/admin/sessions', {
+    method: 'GET',
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  if (!res.ok) return [];
+  const data = await parseJsonSafe<{ sessions?: Array<{
+    idPrefix: string;
+    createdAt: number;
+    lastActivityAt: number;
+    expiresAt: number;
+    ip: string;
+    userAgent: string;
+    current: boolean;
+  }> }>(res);
+  return data.sessions || [];
+}
+
+export async function revokeOtherAdminSession(idPrefix: string) {
+  const res = await fetch(`/api/admin/sessions/${encodeURIComponent(idPrefix)}`, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+    headers: { ...CSRF_HEADER },
+  });
+  const data = await parseJsonSafe<{ ok?: boolean; error?: string; sessions?: Array<{
+    idPrefix: string;
+    createdAt: number;
+    lastActivityAt: number;
+    expiresAt: number;
+    ip: string;
+    userAgent: string;
+    current: boolean;
+  }> }>(res);
+  return { ok: res.ok, error: data.error, sessions: data.sessions || [] };
+}

@@ -8,6 +8,7 @@ import { GoogleGenAI } from '@google/genai';
 import { getApp, getApps, initializeApp as initializeAdminApp } from 'firebase-admin/app';
 import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import { getValidAdminSession, registerAdminAuthRoutes } from './server/adminAuth';
+import { checkFeatureOrMaintenance, registerControlPlaneRoutes } from './server/controlPlane';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -275,6 +276,8 @@ async function startServer() {
 
   // Dedicated password-based admin authentication & session management
   registerAdminAuthRoutes(app);
+  // Server-authoritative maintenance mode, feature flags, security logs & session controls
+  registerControlPlaneRoutes(app, verifyBearerIdToken);
 
   // Server-side Firebase ID token verification (no IAM required on Starter Tier)
   app.post('/api/admin/verify', async (req, res) => {
@@ -328,6 +331,10 @@ async function startServer() {
 
   // Document & File Analysis using gemini-helium
   app.post('/api/gemini/analyze-doc', async (req, res) => {
+    const gate = checkFeatureOrMaintenance(req, 'editor');
+    if (!gate.allowed) {
+      return res.status(gate.status).json({ error: gate.message, code: gate.code });
+    }
     try {
       const { fileName, mimeType: rawMime, base64Data, mode = 'summary', question = '' } = req.body ?? {};
 
@@ -449,6 +456,10 @@ async function startServer() {
 
   // Image / Diagram Generation with aspect-ratio control (gemini-nano-banana-3)
   app.post('/api/gemini/generate-image', async (req, res) => {
+    const gate = checkFeatureOrMaintenance(req, 'imageUpload');
+    if (!gate.allowed) {
+      return res.status(gate.status).json({ error: gate.message, code: gate.code });
+    }
     try {
       const { prompt, aspectRatio = '4:3', imageSize = '1K' } = req.body ?? {};
       if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 1500) {

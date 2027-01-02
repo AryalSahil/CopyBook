@@ -1,8 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Info, Loader2, Search, ShieldAlert, Trash2, UserCheck, UserX, X } from 'lucide-react';
-import { canManageUsers, fetchUsersList, updateUserAccountStatus } from '../../lib/adminService';
+import {
+  canManageUsers,
+  estimateNotebookStorageKb,
+  fetchNotebookIndexList,
+  fetchUsersList,
+  formatStorageSize,
+  updateUserAccountStatus,
+} from '../../lib/adminService';
 import { formatRelativeTime, timestampToMs } from '../../lib/notebookService';
-import { AdminRole, UserAccountStatus, UserSummary } from '../../types/notebook';
+import { AdminRole, NotebookIndexRecord, UserAccountStatus, UserSummary } from '../../types/notebook';
 
 interface Props {
   admin: { uid: string; email: string; role: AdminRole };
@@ -11,9 +18,11 @@ interface Props {
 
 export const AdminUsersView: React.FC<Props> = ({ admin, onToast }) => {
   const [users, setUsers] = useState<UserSummary[]>([]);
+  const [notebooks, setNotebooks] = useState<NotebookIndexRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | UserAccountStatus>('all');
+  const [dateFilter, setDateFilter] = useState<'all' | 'today' | '7d' | '30d'>('all');
   const [selectedUser, setSelectedUser] = useState<UserSummary | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<UserSummary | null>(null);
   const [busyUid, setBusyUid] = useState<string | null>(null);
@@ -27,8 +36,14 @@ export const AdminUsersView: React.FC<Props> = ({ admin, onToast }) => {
       setLoading(true);
       setError(null);
       try {
-        const list = await fetchUsersList(200);
-        if (active) setUsers(list);
+        const [list, nbList] = await Promise.all([
+          fetchUsersList(200),
+          fetchNotebookIndexList(300).catch(() => [] as NotebookIndexRecord[]),
+        ]);
+        if (active) {
+          setUsers(list);
+          setNotebooks(nbList);
+        }
       } catch (err) {
         if (active) {
           setError(err instanceof Error ? err.message : 'Unable to load users.');
@@ -43,10 +58,33 @@ export const AdminUsersView: React.FC<Props> = ({ admin, onToast }) => {
     };
   }, []);
 
+  const storageByUid = useMemo(() => {
+    const map = new Map<string, number>();
+    notebooks.forEach((n) => {
+      const kb = estimateNotebookStorageKb(n.pageCount, n.paperSize);
+      map.set(n.ownerId, (map.get(n.ownerId) || 0) + kb);
+    });
+    return map;
+  }, [notebooks]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const now = Date.now();
+    const cutoff =
+      dateFilter === 'today'
+        ? now - 24 * 60 * 60 * 1000
+        : dateFilter === '7d'
+        ? now - 7 * 24 * 60 * 60 * 1000
+        : dateFilter === '30d'
+        ? now - 30 * 24 * 60 * 60 * 1000
+        : 0;
+
     return users.filter((u) => {
       if (statusFilter !== 'all' && u.status !== statusFilter) return false;
+      if (cutoff > 0) {
+        const createdMs = timestampToMs(u.createdAt);
+        if (!createdMs || createdMs < cutoff) return false;
+      }
       if (!q) return true;
       return (
         u.displayName.toLowerCase().includes(q) ||
@@ -54,7 +92,7 @@ export const AdminUsersView: React.FC<Props> = ({ admin, onToast }) => {
         u.uid.toLowerCase().includes(q)
       );
     });
-  }, [users, search, statusFilter]);
+  }, [users, search, statusFilter, dateFilter]);
 
   const handleStatusChange = async (target: UserSummary, nextStatus: UserAccountStatus) => {
     if (!canAct) return;
@@ -113,6 +151,17 @@ export const AdminUsersView: React.FC<Props> = ({ admin, onToast }) => {
           />
         </div>
         <select
+          aria-label="Filter users by registration date"
+          value={dateFilter}
+          onChange={(e) => setDateFilter(e.target.value as 'all' | 'today' | '7d' | '30d')}
+          className="h-10 px-3 rounded-lg bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 text-sm text-slate-700 dark:text-slate-200 focus:outline-none"
+        >
+          <option value="all">Any registration date</option>
+          <option value="today">Joined today</option>
+          <option value="7d">Last 7 days</option>
+          <option value="30d">Last 30 days</option>
+        </select>
+        <select
           aria-label="Filter users by status"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as 'all' | UserAccountStatus)}
@@ -153,6 +202,7 @@ export const AdminUsersView: React.FC<Props> = ({ admin, onToast }) => {
                   <th className="py-3 px-4 font-medium">Verified</th>
                   <th className="py-3 px-4 font-medium text-right">Copies</th>
                   <th className="py-3 px-4 font-medium text-right">Pages</th>
+                  <th className="py-3 px-4 font-medium text-right">Est. Storage</th>
                   <th className="py-3 px-4 font-medium">Registered</th>
                   <th className="py-3 px-4 font-medium">Last Active</th>
                   <th className="py-3 px-4 font-medium text-right">Actions</th>
@@ -190,6 +240,11 @@ export const AdminUsersView: React.FC<Props> = ({ admin, onToast }) => {
                     </td>
                     <td className="py-3 px-4 text-right font-mono-num text-slate-700 dark:text-slate-300">
                       {u.pageCount}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono-num text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      {formatStorageSize(
+                        storageByUid.get(u.uid) ?? estimateNotebookStorageKb(u.pageCount || 0)
+                      )}
                     </td>
                     <td className="py-3 px-4 text-xs font-mono-num text-slate-500 dark:text-slate-400 whitespace-nowrap">
                       {formatDate(u.createdAt)}

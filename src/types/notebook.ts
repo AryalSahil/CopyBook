@@ -73,8 +73,117 @@ export interface AppSettings {
   registrationEnabled: boolean;
   supportEmail: string;
   supportUrl: string;
+  logoUrl?: string;
+  faviconUrl?: string;
+  defaultTheme?: ThemePreference;
+  appVersion?: string;
   updatedBy?: string;
   updatedAt?: unknown;
+}
+
+export interface MaintenanceScopes {
+  entireApp: boolean;
+  studentDashboard: boolean;
+  notebookEditor: boolean;
+  registrations: boolean;
+  pdfExports: boolean;
+  landingPage: boolean;
+}
+
+export interface MaintenanceConfig {
+  entireApp: boolean;
+  emergencyEnabled: boolean;
+  scheduledEnabled: boolean;
+  scheduledStartAt: string;
+  scheduledEndAt: string;
+  durationMinutes: number;
+  heading: string;
+  description: string;
+  announcement: string;
+  supportEmail: string;
+  supportUrl: string;
+  allowReadOnlyNotebooks: boolean;
+  bypassEmails: string[];
+  scopes: MaintenanceScopes;
+  reason: string;
+  updatedBy?: string;
+  updatedAt?: unknown;
+}
+
+export interface MaintenanceHistoryEntry {
+  id: string;
+  action: 'ENABLED' | 'DISABLED' | 'SCHEDULED' | 'CANCELLED' | 'EMERGENCY_ENABLED' | 'UPDATED';
+  actorUid: string;
+  actorEmail: string;
+  reason: string;
+  summary: string;
+  startTime: string;
+  endTime: string;
+  createdAt?: unknown;
+}
+
+export interface FeatureFlagsConfig {
+  newUserRegistration: boolean;
+  googleSignIn: boolean;
+  notebookCreation: boolean;
+  notebookEditing: boolean;
+  pdfExports: boolean;
+  imageUploads: boolean;
+  offlineSync: boolean;
+  pwaInstallPrompts: boolean;
+  publicSharing: boolean;
+  announcements: boolean;
+  updatedBy?: string;
+  updatedAt?: unknown;
+}
+
+export type FeedbackCategory = 'bug' | 'feature' | 'account' | 'pdf' | 'sync' | 'other';
+export type FeedbackPriority = 'low' | 'medium' | 'high' | 'urgent';
+export type FeedbackStatus = 'new' | 'in_progress' | 'resolved' | 'closed';
+
+export interface FeedbackTicket {
+  id: string;
+  ownerId: string;
+  userEmail: string;
+  userName: string;
+  subject: string;
+  message: string;
+  category: FeedbackCategory;
+  priority: FeedbackPriority;
+  status: FeedbackStatus;
+  internalNotes: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface SecurityLogEvent {
+  id: string;
+  action:
+    | 'ADMIN_SETUP'
+    | 'ADMIN_LOGIN'
+    | 'ADMIN_LOGIN_FAILED'
+    | 'ADMIN_LOGIN_LOCKED'
+    | 'ADMIN_LOGOUT'
+    | 'ADMIN_PASSWORD_CHANGED'
+    | 'ADMIN_SESSION_REVOKED'
+    | 'MAINTENANCE_UPDATED'
+    | 'MAINTENANCE_AUTO_ENDED'
+    | 'FEATURE_FLAGS_UPDATED'
+    | 'FEATURE_BLOCKED';
+  summary: string;
+  ip: string;
+  userAgent: string;
+  createdAt: number;
+}
+
+export interface ActiveAdminSessionInfo {
+  idPrefix: string;
+  createdAt: number;
+  lastActivityAt: number;
+  expiresAt: number;
+  ip: string;
+  userAgent: string;
+  current: boolean;
 }
 
 export interface Announcement {
@@ -85,6 +194,8 @@ export interface Announcement {
   published: boolean;
   audience: 'all' | 'students';
   scheduledFor?: string;
+  expiresAt?: string;
+  important?: boolean;
   authorUid: string;
   authorName: string;
   createdAt?: unknown;
@@ -112,7 +223,17 @@ export interface AdminLogEntry {
   adminEmail: string;
   adminRole: AdminRole;
   action: string;
-  targetType: 'user' | 'notebook' | 'settings' | 'announcement' | 'admin' | 'system';
+  targetType:
+    | 'user'
+    | 'notebook'
+    | 'settings'
+    | 'announcement'
+    | 'admin'
+    | 'system'
+    | 'maintenance'
+    | 'feature'
+    | 'feedback'
+    | 'security';
   targetId: string;
   summary: string;
   createdAt?: unknown;

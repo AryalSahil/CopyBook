@@ -25,6 +25,8 @@ export const AdminAnnouncementsView: React.FC<Props> = ({ admin, onToast }) => {
   const [audience, setAudience] = useState<Announcement['audience']>('all');
   const [published, setPublished] = useState(true);
   const [scheduledFor, setScheduledFor] = useState('');
+  const [expiresAt, setExpiresAt] = useState('');
+  const [important, setImportant] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const canEdit = canManageAnnouncements(admin.role);
@@ -56,6 +58,8 @@ export const AdminAnnouncementsView: React.FC<Props> = ({ admin, onToast }) => {
     setAudience('all');
     setPublished(true);
     setScheduledFor('');
+    setExpiresAt('');
+    setImportant(false);
     setFormOpen(true);
   };
 
@@ -67,6 +71,8 @@ export const AdminAnnouncementsView: React.FC<Props> = ({ admin, onToast }) => {
     setAudience(a.audience);
     setPublished(a.published);
     setScheduledFor(a.scheduledFor || '');
+    setExpiresAt(a.expiresAt || '');
+    setImportant(Boolean(a.important));
     setFormOpen(true);
   };
 
@@ -86,6 +92,8 @@ export const AdminAnnouncementsView: React.FC<Props> = ({ admin, onToast }) => {
         published,
         audience,
         scheduledFor,
+        expiresAt,
+        important,
       });
       setItems((prev) =>
         editing ? prev.map((it) => (it.id === saved.id ? saved : it)) : [saved, ...prev]
@@ -164,9 +172,19 @@ export const AdminAnnouncementsView: React.FC<Props> = ({ admin, onToast }) => {
                     · {a.published ? 'Published' : 'Draft'}
                   </span>
                   <span className="text-xs text-slate-400 capitalize">· {a.severity}</span>
+                  {a.important && (
+                    <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
+                      · Pinned
+                    </span>
+                  )}
                   {a.scheduledFor && (
                     <span className="text-xs text-slate-400 font-mono-num">
-                      · Scheduled {a.scheduledFor.slice(0, 10)}
+                      · Starts {a.scheduledFor.slice(0, 10)}
+                    </span>
+                  )}
+                  {a.expiresAt && (
+                    <span className="text-xs text-slate-400 font-mono-num">
+                      · Expires {a.expiresAt.slice(0, 10)}
                     </span>
                   )}
                 </div>
@@ -280,27 +298,51 @@ export const AdminAnnouncementsView: React.FC<Props> = ({ admin, onToast }) => {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Schedule date (optional)
-              </label>
-              <input
-                type="date"
-                value={scheduledFor ? scheduledFor.slice(0, 10) : ''}
-                onChange={(e) => setScheduledFor(e.target.value ? `${e.target.value}T00:00:00Z` : '')}
-                className="w-full h-10 px-3 rounded-lg bg-white dark:bg-[#0D1117] border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white"
-              />
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Schedule date (optional)
+                </label>
+                <input
+                  type="date"
+                  value={scheduledFor ? scheduledFor.slice(0, 10) : ''}
+                  onChange={(e) => setScheduledFor(e.target.value ? `${e.target.value}T00:00:00Z` : '')}
+                  className="w-full h-10 px-3 rounded-lg bg-white dark:bg-[#0D1117] border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Expiration date (optional)
+                </label>
+                <input
+                  type="date"
+                  value={expiresAt ? expiresAt.slice(0, 10) : ''}
+                  onChange={(e) => setExpiresAt(e.target.value ? `${e.target.value}T23:59:59Z` : '')}
+                  className="w-full h-10 px-3 rounded-lg bg-white dark:bg-[#0D1117] border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white"
+                />
+              </div>
             </div>
 
-            <label className="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={published}
-                onChange={(e) => setPublished(e.target.checked)}
-                className="rounded border-slate-300 text-[#1E3A5F]"
-              />
-              Publish immediately
-            </label>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+              <label className="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={published}
+                  onChange={(e) => setPublished(e.target.checked)}
+                  className="rounded border-slate-300 text-[#1E3A5F]"
+                />
+                Publish immediately
+              </label>
+              <label className="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={important}
+                  onChange={(e) => setImportant(e.target.checked)}
+                  className="rounded border-slate-300 text-[#1E3A5F]"
+                />
+                Pin as important
+              </label>
+            </div>
 
             <div className="flex justify-end gap-2.5 pt-2">
               <button

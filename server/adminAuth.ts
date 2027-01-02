@@ -34,11 +34,83 @@ interface FailureBucket {
   lockedUntil: number;
 }
 
+export interface ServerSecurityEvent {
+  id: string;
+  action:
+    | 'ADMIN_SETUP'
+    | 'ADMIN_LOGIN'
+    | 'ADMIN_LOGIN_FAILED'
+    | 'ADMIN_LOGIN_LOCKED'
+    | 'ADMIN_LOGOUT'
+    | 'ADMIN_PASSWORD_CHANGED'
+    | 'ADMIN_SESSION_REVOKED'
+    | 'MAINTENANCE_UPDATED'
+    | 'MAINTENANCE_AUTO_ENDED'
+    | 'FEATURE_FLAGS_UPDATED'
+    | 'FEATURE_BLOCKED';
+  summary: string;
+  ip: string;
+  userAgent: string;
+  createdAt: number;
+}
+
+const MAX_SECURITY_EVENTS = 300;
 let credential: PasswordHashRecord | null = null;
 let lastEnvPasscode: string | null = null;
 const sessions = new Map<string, AdminSessionRecord>();
 const ipFailures = new Map<string, FailureBucket>();
 let globalFailure: FailureBucket = { count: 0, firstAttemptAt: 0, lockedUntil: 0 };
+const securityEvents: ServerSecurityEvent[] = [];
+
+export function recordSecurityEvent(
+  action: ServerSecurityEvent['action'],
+  summary: string,
+  req?: express.Request
+): ServerSecurityEvent {
+  const evt: ServerSecurityEvent = {
+    id: `sec_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+    action,
+    summary: summary.slice(0, 320),
+    ip: req ? getClientIp(req) : 'server',
+    userAgent: req ? String(req.headers['user-agent'] || '').slice(0, 140) : 'system',
+    createdAt: Date.now(),
+  };
+  securityEvents.unshift(evt);
+  if (securityEvents.length > MAX_SECURITY_EVENTS) {
+    securityEvents.length = MAX_SECURITY_EVENTS;
+  }
+  return evt;
+}
+
+export function getSecurityEvents(limitCount = 150): ServerSecurityEvent[] {
+  return securityEvents.slice(0, Math.min(Math.max(1, limitCount), MAX_SECURITY_EVENTS));
+}
+
+export function listActiveAdminSessions(currentTokenHash?: string) {
+  pruneExpiredState();
+  return Array.from(sessions.values())
+    .sort((a, b) => b.lastActivityAt - a.lastActivityAt)
+    .map((s) => ({
+      idPrefix: s.tokenHash.slice(0, 12),
+      createdAt: s.createdAt,
+      lastActivityAt: s.lastActivityAt,
+      expiresAt: Math.min(s.lastActivityAt + IDLE_TIMEOUT_MS, s.createdAt + ABSOLUTE_MAX_MS),
+      ip: s.ip,
+      userAgent: s.userAgent,
+      current: Boolean(currentTokenHash && s.tokenHash === currentTokenHash),
+    }));
+}
+
+export function revokeAdminSessionByPrefix(prefix: string): boolean {
+  if (!prefix || prefix.length < 8) return false;
+  for (const key of sessions.keys()) {
+    if (key.startsWith(prefix)) {
+      sessions.delete(key);
+      return true;
+    }
+  }
+  return false;
+}
 
 function hashPasswordScrypt(plain: string): { saltHex: string; hashHex: string } {
   const salt = crypto.randomBytes(16);
@@ -325,6 +397,11 @@ export function registerAdminAuthRoutes(app: express.Express): void {
 
     const { rawToken } = createSession(getClientIp(req), String(req.headers['user-agent'] || ''));
     setAdminSessionCookie(res, rawToken);
+    recordSecurityEvent(
+      'ADMIN_SETUP',
+      'Initial administrator password provisioned via one-time setup form.',
+      req
+    );
 
     return res.status(201).json({
       authenticated: true,
@@ -372,6 +449,11 @@ export function registerAdminAuthRoutes(app: express.Express): void {
     if (!ok) {
       const fail = recordFailure(ip, now);
       if (fail.locked) {
+        recordSecurityEvent(
+          'ADMIN_LOGIN_LOCKED',
+          `Admin login temporarily locked after repeated failed attempts (${fail.retryAfterSec}s).`,
+          req
+        );
         res.setHeader('Retry-After', String(fail.retryAfterSec));
         const mins = Math.ceil(fail.retryAfterSec / 60);
         return res.status(429).json({
@@ -380,6 +462,11 @@ export function registerAdminAuthRoutes(app: express.Express): void {
           error: `Too many failed attempts. Admin login is temporarily locked for ${mins} minute${mins === 1 ? '' : 's'}.`,
         });
       }
+      recordSecurityEvent(
+        'ADMIN_LOGIN_FAILED',
+        `Rejected invalid administrator password attempt (${fail.remaining} remaining).`,
+        req
+      );
       return res.status(401).json({
         authenticated: false,
         remainingAttempts: fail.remaining,
@@ -395,6 +482,11 @@ export function registerAdminAuthRoutes(app: express.Express): void {
     }
     const { rawToken } = createSession(ip, String(req.headers['user-agent'] || ''));
     setAdminSessionCookie(res, rawToken);
+    recordSecurityEvent(
+      'ADMIN_LOGIN',
+      'Administrator authenticated successfully via password login.',
+      req
+    );
 
     return res.json({
       authenticated: true,
@@ -454,6 +546,11 @@ export function registerAdminAuthRoutes(app: express.Express): void {
     sessions.clear();
     const { rawToken } = createSession(getClientIp(req), String(req.headers['user-agent'] || ''));
     setAdminSessionCookie(res, rawToken);
+    recordSecurityEvent(
+      'ADMIN_PASSWORD_CHANGED',
+      'Administrator password rotated; all other active admin sessions were invalidated.',
+      req
+    );
 
     return res.json({
       success: true,
@@ -469,6 +566,7 @@ export function registerAdminAuthRoutes(app: express.Express): void {
     }
     revokeAdminSession(req);
     clearAdminSessionCookie(res);
+    recordSecurityEvent('ADMIN_LOGOUT', 'Administrator session signed out and revoked.', req);
     return res.json({ loggedOut: true });
   });
 }

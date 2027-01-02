@@ -5,25 +5,27 @@ import {
   BarChart3,
   BookOpen,
   ClipboardList,
+  Cog,
   LayoutDashboard,
   Library,
   Loader2,
   LogOut,
   Megaphone,
   Menu,
-  Settings,
+  MessageSquare,
+  Search,
   Shield,
   ShieldAlert,
   ShieldCheck,
+  Sliders,
   Users,
+  Wrench,
   X,
 } from 'lucide-react';
-import {
-  AdminAccessInfo,
-  logAdminAction,
-} from '../../lib/adminService';
+import { AdminAccessInfo, logAdminAction } from '../../lib/adminService';
 import {
   logoutAdminSession,
+  PlatformStatusResponse,
   validateAdminSession,
 } from '../../lib/adminAuthClient';
 import { AppSettings } from '../../types/notebook';
@@ -33,25 +35,37 @@ import { AdminUsersView } from './AdminUsersView';
 import { AdminNotebooksView } from './AdminNotebooksView';
 import { AdminAnalyticsView } from './AdminAnalyticsView';
 import { AdminAnnouncementsView } from './AdminAnnouncementsView';
+import { AdminMaintenanceView } from './AdminMaintenanceView';
+import { AdminFeaturesView } from './AdminFeaturesView';
+import { AdminFeedbackView } from './AdminFeedbackView';
 import { AdminRolesView } from './AdminRolesView';
 import { AdminLogsView } from './AdminLogsView';
+import { AdminSecurityView } from './AdminSecurityView';
 import { AdminSettingsView } from './AdminSettingsView';
 import { AdminPasswordChangeCard } from './AdminPasswordChangeCard';
 
-type AdminTab =
+export type AdminTab =
   | 'overview'
   | 'users'
   | 'notebooks'
   | 'analytics'
   | 'announcements'
-  | 'roles'
+  | 'maintenance'
+  | 'features'
+  | 'feedback'
   | 'logs'
+  | 'roles'
+  | 'security'
   | 'settings';
 
 interface Props {
   user: User | null;
   access: AdminAccessInfo;
   loadingAccess: boolean;
+  initialTab?: AdminTab;
+  platformStatus?: PlatformStatusResponse | null;
+  onRefreshPlatformStatus?: () => void;
+  onNavigateAdminPath?: (path: string) => void;
   onBackToApp: () => void;
   onRequireLogin: () => void;
   onSignIn: () => void;
@@ -59,29 +73,43 @@ interface Props {
   onSettingsUpdated: (next: AppSettings) => void;
 }
 
-const NAV_ITEMS: { id: AdminTab; label: string; icon: typeof LayoutDashboard }[] = [
+const NAV_ITEMS: {
+  id: AdminTab;
+  label: string;
+  icon: typeof LayoutDashboard;
+  serverConsoleAllowed?: boolean;
+}[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'users', label: 'Users', icon: Users },
-  { id: 'notebooks', label: 'Notebooks', icon: Library },
+  { id: 'users', label: 'User Management', icon: Users },
+  { id: 'notebooks', label: 'Notebook Management', icon: Library },
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
   { id: 'announcements', label: 'Announcements', icon: Megaphone },
-  { id: 'roles', label: 'Admin Roles', icon: Shield },
-  { id: 'logs', label: 'Audit Logs', icon: ClipboardList },
-  { id: 'settings', label: 'Settings', icon: Settings },
+  { id: 'maintenance', label: 'Maintenance Mode', icon: Wrench, serverConsoleAllowed: true },
+  { id: 'features', label: 'Feature Management', icon: Sliders, serverConsoleAllowed: true },
+  { id: 'feedback', label: 'Feedback & Support', icon: MessageSquare },
+  { id: 'logs', label: 'Activity Logs', icon: ClipboardList },
+  { id: 'roles', label: 'Admin Management', icon: Shield },
+  { id: 'security', label: 'Security Settings', icon: ShieldCheck, serverConsoleAllowed: true },
+  { id: 'settings', label: 'General Settings', icon: Cog },
 ];
 
 export const AdminPanel: React.FC<Props> = ({
   user,
   access,
   loadingAccess,
+  initialTab = 'overview',
+  platformStatus,
+  onRefreshPlatformStatus,
+  onNavigateAdminPath,
   onBackToApp,
   onRequireLogin,
   onSignIn,
   onSignOut,
   onSettingsUpdated,
 }) => {
-  const [tab, setTab] = useState<AdminTab>('overview');
+  const [tab, setTab] = useState<AdminTab>(initialTab);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [quickSearch, setQuickSearch] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [sessionChecking, setSessionChecking] = useState(true);
   const [sessionValid, setSessionValid] = useState(false);
@@ -90,10 +118,27 @@ export const AdminPanel: React.FC<Props> = ({
   const [loggingOut, setLoggingOut] = useState(false);
   const loggedLoginRef = useRef(false);
 
-  const showToast = (msg: string) => {
+  const hasFirestoreAdmin = Boolean(user && access.isAdmin && access.role);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  const selectTab = useCallback(
+    (next: AdminTab) => {
+      setTab(next);
+      setMobileOpen(false);
+      if (onNavigateAdminPath) {
+        onNavigateAdminPath(next === 'maintenance' ? '/admin/maintenance' : '/admin');
+      }
+    },
+    [onNavigateAdminPath]
+  );
+
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3000);
-  };
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
+  }, []);
 
   const checkSession = useCallback(async () => {
     try {
@@ -211,122 +256,48 @@ export const AdminPanel: React.FC<Props> = ({
     );
   }
 
-  if (!user || !access.isAdmin || !access.role) {
-    const expiryLabel = sessionExpiresAt
-      ? new Date(sessionExpiresAt).toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-        })
-      : null;
+  const adminIdentity = hasFirestoreAdmin
+    ? {
+        uid: user!.uid,
+        email: user!.email || '',
+        name: user!.displayName || user!.email || 'Admin',
+        role: access.role!,
+      }
+    : null;
 
-    return (
-      <div className="min-h-screen flex flex-col bg-[#F4F5F7] dark:bg-[#0D1117]">
-        <header className="h-16 px-4 sm:px-8 bg-white dark:bg-[#11161D] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-[#1E3A5F] text-white flex items-center justify-center shrink-0">
-              <Shield className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="font-display text-sm font-bold text-slate-900 dark:text-white truncate">
-                CopyBook Admin Console
-              </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                Password Session Active
-              </div>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <ThemeToggle variant="icon" />
-            <button
-              type="button"
-              disabled={loggingOut}
-              onClick={() => void handleAdminLogout()}
-              className="h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center gap-1.5"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              Sign Out
-            </button>
-          </div>
-        </header>
+  const isMaintenanceActive = Boolean(platformStatus?.maintenance?.active);
+  const isEmergencyActive = Boolean(platformStatus?.maintenance?.emergencyActive);
+  const isScheduledUpcoming = Boolean(platformStatus?.maintenance?.scheduledUpcoming);
 
-        <main className="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-8 space-y-6">
-          <div className="bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
-              <div className="min-w-0 space-y-1">
-                <h1 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-                  Administrator Session Verified
-                </h1>
-                <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  You are signed into the CopyBook admin security portal with a server-verified session
-                  {expiryLabel ? ` (expires around ${expiryLabel})` : ''}.
-                </p>
-              </div>
-            </div>
+  const maintenanceBadgeText = isEmergencyActive
+    ? 'Emergency Maintenance'
+    : isMaintenanceActive
+    ? 'Maintenance ON'
+    : isScheduledUpcoming
+    ? 'Scheduled'
+    : 'Operational';
 
-            {user ? (
-              <div className="p-3.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300">
-                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-                <div>
-                  Your currently signed-in student account (<strong>{user.email}</strong>) does not have a{' '}
-                  <strong>SUPER_ADMIN</strong>, <strong>ADMIN</strong>, or <strong>SUPPORT</strong> Firestore role.
-                  Student accounts are never granted database admin privileges.
-                </div>
-              </div>
-            ) : (
-              <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-[#0D1117] border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                To manage Firestore-protected users, notebooks, announcements, roles, and audit logs, also authenticate with an authorized Firebase administrator account (<strong>SUPER_ADMIN</strong>, <strong>ADMIN</strong>, or <strong>SUPPORT</strong>).
-              </div>
-            )}
+  const maintenanceBadgeColor = isEmergencyActive
+    ? 'text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900/60'
+    : isMaintenanceActive
+    ? 'text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900/60'
+    : isScheduledUpcoming
+    ? 'text-blue-800 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-900/60'
+    : 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900/60';
 
-            <div className="flex flex-wrap items-center gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={user ? onSignOut : onSignIn}
-                className="h-9 px-4 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-xs font-medium transition-colors"
-              >
-                {user ? 'Switch to Authorized Admin Account' : 'Connect Authorized Admin Account'}
-              </button>
-              <button
-                type="button"
-                onClick={onBackToApp}
-                className="h-9 px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Back to CopyBook
-              </button>
-            </div>
-          </div>
+  const filteredNavItems = quickSearch.trim()
+    ? NAV_ITEMS.filter((item) =>
+        item.label.toLowerCase().includes(quickSearch.trim().toLowerCase())
+      )
+    : NAV_ITEMS;
 
-          <AdminPasswordChangeCard
-            onChanged={() => {
-              showToast('Administrator password updated.');
-              void checkSession();
-            }}
-          />
-        </main>
-
-        {toast && (
-          <div className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-medium shadow-lg">
-            {toast}
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  const adminIdentity = {
-    uid: user.uid,
-    email: user.email || '',
-    name: user.displayName || user.email || 'Admin',
-    role: access.role,
-  };
+  // In password-only console mode, default to a server-console tab when Firestore tab is selected
+  const activeNavMeta = NAV_ITEMS.find((n) => n.id === tab);
+  const needsFirebaseAdmin = !hasFirestoreAdmin && !activeNavMeta?.serverConsoleAllowed;
 
   const sidebar = (
     <div className="flex flex-col h-full bg-white dark:bg-[#11161D] border-r border-slate-200 dark:border-slate-800">
-      <div className="h-16 px-5 flex items-center justify-between border-b border-slate-100 dark:border-slate-800">
+      <div className="h-16 px-5 flex items-center justify-between border-b border-slate-100 dark:border-slate-800 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-lg bg-[#1E3A5F] text-white flex items-center justify-center shrink-0">
             <BookOpen className="w-4 h-4" />
@@ -336,7 +307,7 @@ export const AdminPanel: React.FC<Props> = ({
               CopyBook Admin
             </div>
             <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
-              {access.role}
+              {hasFirestoreAdmin ? access.role : 'SERVER SESSION'}
             </div>
           </div>
         </div>
@@ -356,25 +327,22 @@ export const AdminPanel: React.FC<Props> = ({
             <button
               key={id}
               type="button"
-              onClick={() => {
-                setTab(id);
-                setMobileOpen(false);
-              }}
-              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+              onClick={() => selectTab(id)}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors whitespace-nowrap ${
                 active
                   ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white'
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" />
-              {label}
+              <span className="truncate">{label}</span>
             </button>
           );
         })}
       </nav>
 
-      <div className="p-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
-        <div className="px-2">
+      <div className="p-3 border-t border-slate-100 dark:border-slate-800 space-y-2 shrink-0">
+        <div className="px-1">
           <ThemeToggle variant="segmented" className="w-full justify-between" />
         </div>
         <button
@@ -398,7 +366,13 @@ export const AdminPanel: React.FC<Props> = ({
     </div>
   );
 
-  const currentLabel = NAV_ITEMS.find((n) => n.id === tab)?.label || 'Overview';
+  const currentLabel = activeNavMeta?.label || 'Overview';
+  const expiryLabel = sessionExpiresAt
+    ? new Date(sessionExpiresAt).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : null;
 
   return (
     <div className="min-h-screen flex bg-[#F4F5F7] dark:bg-[#0D1117]">
@@ -427,41 +401,163 @@ export const AdminPanel: React.FC<Props> = ({
               <Menu className="w-5 h-5" />
             </button>
             <div className="min-w-0">
-              <div className="text-xs text-slate-500 dark:text-slate-400">
-                Admin / <span className="text-slate-900 dark:text-white font-medium">{currentLabel}</span>
+              <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                Admin /{' '}
+                <span className="text-slate-900 dark:text-white font-medium">{currentLabel}</span>
               </div>
             </div>
           </div>
+
           <div className="flex items-center gap-2.5 shrink-0">
+            {/* Quick Section Jump Search */}
+            <div className="relative hidden md:block w-48 lg:w-56">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={quickSearch}
+                onChange={(e) => setQuickSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && filteredNavItems.length > 0) {
+                    selectTab(filteredNavItems[0].id);
+                    setQuickSearch('');
+                  }
+                }}
+                placeholder="Jump to section..."
+                className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-slate-50 dark:bg-[#0D1117] border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+              />
+              {quickSearch.trim() && filteredNavItems.length > 0 && (
+                <div className="absolute right-0 top-9 w-full bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl py-1 z-40">
+                  {filteredNavItems.slice(0, 6).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        selectTab(item.id);
+                        setQuickSearch('');
+                      }}
+                      className="w-full text-left px-3 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => selectTab('maintenance')}
+              className={`hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-[11px] font-medium whitespace-nowrap ${maintenanceBadgeColor}`}
+            >
+              <Wrench className="w-3 h-3" />
+              {maintenanceBadgeText}
+            </button>
+
             <ThemeToggle variant="icon" />
-            <span className="hidden sm:inline text-xs text-slate-500 dark:text-slate-400 truncate max-w-[180px]">
-              {user.email}
+            <span className="hidden xl:inline text-xs text-slate-500 dark:text-slate-400 truncate max-w-[160px]">
+              {hasFirestoreAdmin ? user?.email : expiryLabel ? `Expires ${expiryLabel}` : 'Admin'}
             </span>
           </div>
         </header>
 
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-6 sm:py-8">
-          {tab === 'overview' && (
-            <AdminOverview onNavigateTab={(next) => setTab(next)} />
-          )}
-          {tab === 'users' && (
-            <AdminUsersView admin={adminIdentity} onToast={showToast} />
-          )}
-          {tab === 'notebooks' && <AdminNotebooksView />}
-          {tab === 'analytics' && <AdminAnalyticsView />}
-          {tab === 'announcements' && (
-            <AdminAnnouncementsView admin={adminIdentity} onToast={showToast} />
-          )}
-          {tab === 'roles' && (
-            <AdminRolesView admin={adminIdentity} onToast={showToast} />
-          )}
-          {tab === 'logs' && <AdminLogsView />}
-          {tab === 'settings' && (
-            <AdminSettingsView
-              admin={adminIdentity}
-              onSettingsUpdated={onSettingsUpdated}
-              onToast={showToast}
-            />
+          {needsFirebaseAdmin ? (
+            <div className="max-w-2xl bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                  <ShieldAlert className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                    Connect an Authorized Firebase Admin Account
+                  </h2>
+                  <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                    Your server-side password session is active, giving you full access to{' '}
+                    <strong>Maintenance Mode</strong>, <strong>Feature Management</strong>, and{' '}
+                    <strong>Security Settings</strong>. To read or modify Firestore-protected user directories, notebook metadata, announcements, feedback tickets, roles, and audit logs, connect a verified Firebase administrator account (<strong>SUPER_ADMIN</strong>, <strong>ADMIN</strong>, or <strong>SUPPORT</strong>).
+                  </p>
+                </div>
+              </div>
+              {user && (
+                <div className="p-3 rounded-lg bg-slate-50 dark:bg-[#0D1117] border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
+                  Current student account <strong>{user.email}</strong> does not have a Firestore admin role.
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={user ? onSignOut : onSignIn}
+                  className="h-9 px-4 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-xs font-medium"
+                >
+                  {user ? 'Switch to Authorized Admin Account' : 'Connect Admin Account'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectTab('maintenance')}
+                  className="h-9 px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200"
+                >
+                  Open Maintenance Mode
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectTab('security')}
+                  className="h-9 px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200"
+                >
+                  Open Security Settings
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {tab === 'overview' && (
+                <AdminOverview
+                  platformStatus={platformStatus}
+                  onNavigateTab={(next) => selectTab(next)}
+                />
+              )}
+              {tab === 'users' && adminIdentity && (
+                <AdminUsersView admin={adminIdentity} onToast={showToast} />
+              )}
+              {tab === 'notebooks' && <AdminNotebooksView />}
+              {tab === 'analytics' && <AdminAnalyticsView />}
+              {tab === 'announcements' && adminIdentity && (
+                <AdminAnnouncementsView admin={adminIdentity} onToast={showToast} />
+              )}
+              {tab === 'maintenance' && (
+                <AdminMaintenanceView
+                  admin={adminIdentity}
+                  onToast={showToast}
+                  onUpdated={onRefreshPlatformStatus}
+                />
+              )}
+              {tab === 'features' && (
+                <AdminFeaturesView
+                  admin={adminIdentity}
+                  onToast={showToast}
+                  onUpdated={onRefreshPlatformStatus}
+                />
+              )}
+              {tab === 'feedback' && adminIdentity && (
+                <AdminFeedbackView admin={adminIdentity} onToast={showToast} />
+              )}
+              {tab === 'logs' && <AdminLogsView />}
+              {tab === 'roles' && adminIdentity && (
+                <AdminRolesView admin={adminIdentity} onToast={showToast} />
+              )}
+              {tab === 'security' && (
+                <AdminSecurityView
+                  onToast={showToast}
+                  onSessionUpdated={() => void checkSession()}
+                />
+              )}
+              {tab === 'settings' && adminIdentity && (
+                <AdminSettingsView
+                  admin={adminIdentity}
+                  onSettingsUpdated={onSettingsUpdated}
+                  onToast={showToast}
+                />
+              )}
+            </>
           )}
         </main>
       </div>

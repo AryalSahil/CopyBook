@@ -15,7 +15,6 @@ import {
   Settings,
   Shield,
   ShieldAlert,
-  Wrench,
   X,
 } from 'lucide-react';
 import { auth } from './lib/firebase';
@@ -38,9 +37,12 @@ import {
   fetchAppSettings,
   fetchPublishedAnnouncements,
   resolveAdminAccess,
+  submitFeedbackTicket,
   syncNotebookIndex,
   syncUserSummaryOnSession,
 } from './lib/adminService';
+import { fetchPlatformStatus, PlatformStatusResponse } from './lib/adminAuthClient';
+import { isSafeUrl } from './lib/sanitize';
 import { clearUserOfflineCache, listPendingOpsForUser } from './lib/offlineStore';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useTheme } from './hooks/useTheme';
@@ -48,6 +50,7 @@ import {
   Announcement,
   AppSettings,
   CoverStyle,
+  FeedbackCategory,
   Notebook,
   NotebookTemplate,
   PaperAppearance,
@@ -59,6 +62,7 @@ import {
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingPage } from './components/LandingPage';
 import { AuthView } from './components/AuthView';
+import { MaintenancePage } from './components/MaintenancePage';
 import { NotebookCoverCard } from './components/NotebookCoverCard';
 import { CreateEditNotebookModal } from './components/CreateEditNotebookModal';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
@@ -102,6 +106,8 @@ function CopyBookApp() {
   );
   const isAdminLoginRoute =
     currentPath === '/admin/login' || currentPath.startsWith('/admin/login/');
+  const isAdminMaintenanceRoute =
+    currentPath === '/admin/maintenance' || currentPath.startsWith('/admin/maintenance/');
   const isAdminRoute = !isAdminLoginRoute && currentPath.startsWith('/admin');
   const [adminAccess, setAdminAccess] = useState<AdminAccessInfo>({
     isAdmin: false,
@@ -111,6 +117,8 @@ function CopyBookApp() {
   const [loadingAdminAccess, setLoadingAdminAccess] = useState(false);
   const [accountStatus, setAccountStatus] = useState<UserAccountStatus>('active');
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
+  const [platformStatus, setPlatformStatus] = useState<PlatformStatusResponse | null>(null);
+  const [readOnlyMaintenanceBrowse, setReadOnlyMaintenanceBrowse] = useState(false);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [dismissedAnnIds, setDismissedAnnIds] = useState<string[]>(() => {
     try {
@@ -161,10 +169,38 @@ function CopyBookApp() {
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
   };
 
-  // Load public app settings on initial boot
+  const refreshPlatformStatus = useCallback(async (fbUser?: User | null) => {
+    const activeUser = fbUser === undefined ? user : fbUser;
+    let idToken: string | undefined;
+    if (activeUser) {
+      idToken = await activeUser.getIdToken().catch(() => undefined);
+    }
+    const status = await fetchPlatformStatus(idToken);
+    if (status) {
+      setPlatformStatus(status);
+    }
+  }, [user]);
+
+  // Load public app settings and server platform status on initial boot
   useEffect(() => {
     void fetchAppSettings().then(setAppSettings);
+    void refreshPlatformStatus(null);
   }, []);
+
+  // Re-fetch platform status with verified Firebase ID token when signed-in user changes
+  useEffect(() => {
+    if (!authReady) return;
+    void refreshPlatformStatus(user);
+  }, [authReady, user, refreshPlatformStatus]);
+
+  // Safely apply custom favicon URL from General Settings
+  useEffect(() => {
+    if (!appSettings.faviconUrl || !isSafeUrl(appSettings.faviconUrl)) return;
+    const link = document.querySelector("link[rel~='icon']") as HTMLLinkElement | null;
+    if (link) {
+      link.href = appSettings.faviconUrl;
+    }
+  }, [appSettings.faviconUrl]);
 
   // Auth listener
   useEffect(() => {
@@ -261,6 +297,9 @@ function CopyBookApp() {
       setPendingSyncCount(0);
       return;
     }
+    if (platformStatus && !platformStatus.features.offlineSync) {
+      return;
+    }
     let active = true;
     const checkAndSync = async () => {
       if (isOnline) {
@@ -279,7 +318,7 @@ function CopyBookApp() {
     return () => {
       active = false;
     };
-  }, [user, isOnline]);
+  }, [user, isOnline, platformStatus]);
 
   // Derived collections
   const activeNotebooks = useMemo(
@@ -471,8 +510,19 @@ function CopyBookApp() {
       await clearUserOfflineCache(user.uid);
     }
     await signOut(auth);
+    setReadOnlyMaintenanceBrowse(false);
     setUnauthScreen('landing');
     navigateTo('/');
+  };
+
+  const handleSubmitFeedback = async (input: {
+    subject: string;
+    message: string;
+    category: FeedbackCategory;
+  }) => {
+    if (!user) throw new Error('Please sign in to submit feedback.');
+    await submitFeedbackTicket(user, input);
+    showToast('Feedback sent. Thank you!');
   };
 
   if (!authReady) {
@@ -501,7 +551,7 @@ function CopyBookApp() {
     );
   }
 
-  // Dedicated /admin portal — never blocked by maintenance mode
+  // Dedicated /admin and /admin/maintenance portal — never blocked by maintenance mode
   if (isAdminRoute) {
     return (
       <Suspense
@@ -515,6 +565,10 @@ function CopyBookApp() {
           user={user}
           access={adminAccess}
           loadingAccess={Boolean(user) && loadingAdminAccess}
+          initialTab={isAdminMaintenanceRoute ? 'maintenance' : 'overview'}
+          platformStatus={platformStatus}
+          onRefreshPlatformStatus={() => void refreshPlatformStatus()}
+          onNavigateAdminPath={(path) => navigateTo(path)}
           onBackToApp={() => navigateTo('/')}
           onRequireLogin={() => navigateTo('/admin/login')}
           onSignIn={() => {
@@ -528,7 +582,49 @@ function CopyBookApp() {
     );
   }
 
+  // Derive effective maintenance & feature flags from server-authoritative control plane + Firestore fallback
+  const mnt = platformStatus?.maintenance;
+  const flags = platformStatus?.features;
+  const bypassMaintenance = Boolean(adminAccess.isAdmin || platformStatus?.bypassAuthorized);
+  const globalMaintenanceActive = Boolean(mnt?.active || appSettings.maintenanceMode);
+  const landingMaintenanceActive =
+    globalMaintenanceActive || Boolean(mnt?.scopes?.landingPage);
+  const dashboardMaintenanceActive =
+    globalMaintenanceActive || Boolean(mnt?.scopes?.studentDashboard);
+  const editorMaintenanceActive =
+    globalMaintenanceActive || Boolean(mnt?.scopes?.notebookEditor);
+  const registrationsEnabled =
+    appSettings.registrationEnabled &&
+    (flags ? flags.newUserRegistration : true) &&
+    !Boolean(mnt?.scopes?.registrations);
+  const googleSignInEnabled = flags ? flags.googleSignIn : true;
+  const notebookCreationEnabled =
+    (flags ? flags.notebookCreation : true) && !dashboardMaintenanceActive;
+  const notebookEditingEnabled =
+    (flags ? flags.notebookEditing : true) && !editorMaintenanceActive;
+  const pdfExportEnabled =
+    (flags ? flags.pdfExports : true) && !Boolean(mnt?.scopes?.pdfExports);
+  const imageUploadsEnabled = flags ? flags.imageUploads : true;
+  const pwaInstallEnabled = flags ? flags.pwaInstallPrompts : true;
+  const announcementsEnabled = flags ? flags.announcements : true;
+
   if (!user) {
+    if (unauthScreen === 'landing' && landingMaintenanceActive && !bypassMaintenance) {
+      return (
+        <MaintenancePage
+          appName={appSettings.appName}
+          heading={mnt?.heading}
+          description={mnt?.description}
+          announcement={mnt?.announcement}
+          supportEmail={mnt?.supportEmail || appSettings.supportEmail}
+          supportUrl={mnt?.supportUrl || appSettings.supportUrl}
+          scheduledEndAt={mnt?.scheduledEndAt}
+          emergencyActive={mnt?.emergencyActive}
+          onAdminLogin={() => navigateTo('/admin/login')}
+        />
+      );
+    }
+
     if (unauthScreen === 'landing') {
       return (
         <>
@@ -548,8 +644,9 @@ function CopyBookApp() {
       <>
         <AuthView
           initialMode={unauthScreen}
-          registrationEnabled={appSettings.registrationEnabled}
-          maintenanceMode={appSettings.maintenanceMode}
+          registrationEnabled={registrationsEnabled}
+          googleSignInEnabled={googleSignInEnabled}
+          maintenanceMode={globalMaintenanceActive}
           onBackToHome={() => setUnauthScreen('landing')}
         />
         <PWAStatusBanner />
@@ -586,34 +683,25 @@ function CopyBookApp() {
     );
   }
 
-  // Maintenance mode screen for non-admins (never blocks admins!)
-  if (appSettings.maintenanceMode && !adminAccess.isAdmin) {
+  // Maintenance mode screen for non-bypassed students (never blocks admins or allowlist!)
+  if (dashboardMaintenanceActive && !bypassMaintenance && !readOnlyMaintenanceBrowse) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-6 bg-[#F4F5F7] dark:bg-[#0D1117]">
-        <div className="max-w-md w-full bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-5">
-          <div className="w-12 h-12 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto">
-            <Wrench className="w-6 h-6" />
-          </div>
-          <div className="space-y-1.5">
-            <h1 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
-              Under Maintenance
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              {appSettings.appName || 'CopyBook'} is undergoing brief scheduled maintenance. Your saved notebooks remain safe — please check back shortly.
-            </p>
-          </div>
-          <div className="flex items-center justify-center gap-2.5">
-            <ThemeToggle variant="icon" />
-            <button
-              type="button"
-              onClick={() => void handleSignOut()}
-              className="h-9 px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200"
-            >
-              Sign Out
-            </button>
-          </div>
-        </div>
-      </div>
+      <MaintenancePage
+        appName={appSettings.appName}
+        heading={mnt?.heading}
+        description={mnt?.description}
+        announcement={mnt?.announcement}
+        supportEmail={mnt?.supportEmail || appSettings.supportEmail}
+        supportUrl={mnt?.supportUrl || appSettings.supportUrl}
+        scheduledEndAt={mnt?.scheduledEndAt}
+        emergencyActive={mnt?.emergencyActive}
+        showSignOut
+        onSignOut={() => void handleSignOut()}
+        onAdminLogin={() => navigateTo('/admin/login')}
+        onOpenReadOnly={
+          mnt?.allowReadOnlyNotebooks ? () => setReadOnlyMaintenanceBrowse(true) : undefined
+        }
+      />
     );
   }
 
@@ -623,6 +711,9 @@ function CopyBookApp() {
         <NotebookEditor
           uid={user.uid}
           notebook={activeNotebook}
+          readOnly={!bypassMaintenance && (!notebookEditingEnabled || readOnlyMaintenanceBrowse)}
+          pdfExportEnabled={bypassMaintenance || pdfExportEnabled}
+          imageUploadsEnabled={bypassMaintenance || imageUploadsEnabled}
           onBack={() => {
             setActiveNotebook(null);
             void loadWorkspace(user);
@@ -686,12 +777,13 @@ function CopyBookApp() {
       <div className="p-4">
         <button
           type="button"
+          disabled={!bypassMaintenance && !notebookCreationEnabled}
           onClick={() => {
             setEditingNotebook(null);
             setModalOpen(true);
             setMobileMenuOpen(false);
           }}
-          className="w-full h-10 px-4 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-sm font-medium flex items-center justify-center gap-2 transition-colors shadow-sm whitespace-nowrap"
+          className="w-full h-10 px-4 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] disabled:opacity-50 text-white text-sm font-medium flex items-center justify-center gap-2 transition-colors shadow-sm whitespace-nowrap"
         >
           <Plus className="w-4 h-4" />
           Create New Copy
@@ -751,7 +843,9 @@ function CopyBookApp() {
         <div className="lg:hidden">
           <ThemeToggle variant="segmented" className="w-full justify-between" />
         </div>
-        <PWAInstallButton variant="sidebar" label="Install CopyBook App" />
+        {pwaInstallEnabled && (
+          <PWAInstallButton variant="sidebar" label="Install CopyBook App" />
+        )}
       </div>
 
       {/* Bottom Profile Summary */}
@@ -850,6 +944,7 @@ function CopyBookApp() {
               userEmail={user.email}
               onSaveProfile={handleSaveProfile}
               onSignOut={() => void handleSignOut()}
+              onSubmitFeedback={handleSubmitFeedback}
             />
           ) : (
             <div className="max-w-7xl mx-auto px-4 sm:px-8 lg:px-10 py-6 sm:py-8 space-y-8">
@@ -908,7 +1003,7 @@ function CopyBookApp() {
                   <span>{appSettings.globalBanner}</span>
                 </div>
               )}
-              {announcements
+              {announcementsEnabled && announcements
                 .filter((a) => !dismissedAnnIds.includes(a.id))
                 .slice(0, 2)
                 .map((ann) => (

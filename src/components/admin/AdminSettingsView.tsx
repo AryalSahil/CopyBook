@@ -6,8 +6,7 @@ import {
   fetchAppSettings,
   saveAppSettings,
 } from '../../lib/adminService';
-import { AdminRole, AppSettings } from '../../types/notebook';
-import { AdminPasswordChangeCard } from './AdminPasswordChangeCard';
+import { AdminRole, AppSettings, ThemePreference } from '../../types/notebook';
 
 interface Props {
   admin: { uid: string; email: string; role: AdminRole };
@@ -38,6 +37,10 @@ export const AdminSettingsView: React.FC<Props> = ({ admin, onSettingsUpdated, o
           registrationEnabled: data.registrationEnabled,
           supportEmail: data.supportEmail,
           supportUrl: data.supportUrl,
+          logoUrl: data.logoUrl || '',
+          faviconUrl: data.faviconUrl || '',
+          defaultTheme: data.defaultTheme || 'system',
+          appVersion: data.appVersion || '2.4.0',
         });
         setLoading(false);
       }
@@ -172,6 +175,66 @@ export const AdminSettingsView: React.FC<Props> = ({ admin, onSettingsUpdated, o
             className="w-full h-10 px-3 rounded-lg bg-white dark:bg-[#0D1117] border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white disabled:opacity-60"
           />
         </div>
+        <div className="grid sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Custom logo URL (optional)
+            </label>
+            <input
+              type="url"
+              maxLength={500}
+              disabled={!canEdit}
+              placeholder="https://..."
+              value={form.logoUrl || ''}
+              onChange={(e) => setForm((f) => ({ ...f, logoUrl: e.target.value }))}
+              className="w-full h-10 px-3 rounded-lg bg-white dark:bg-[#0D1117] border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white disabled:opacity-60"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Custom favicon URL (optional)
+            </label>
+            <input
+              type="url"
+              maxLength={500}
+              disabled={!canEdit}
+              placeholder="https://..."
+              value={form.faviconUrl || ''}
+              onChange={(e) => setForm((f) => ({ ...f, faviconUrl: e.target.value }))}
+              className="w-full h-10 px-3 rounded-lg bg-white dark:bg-[#0D1117] border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white disabled:opacity-60"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Default theme for new visitors
+            </label>
+            <select
+              disabled={!canEdit}
+              value={form.defaultTheme || 'system'}
+              onChange={(e) =>
+                setForm((f) => ({ ...f, defaultTheme: e.target.value as ThemePreference }))
+              }
+              className="w-full h-10 px-3 rounded-lg bg-white dark:bg-[#0D1117] border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white disabled:opacity-60"
+            >
+              <option value="system">System Default</option>
+              <option value="light">Light Mode</option>
+              <option value="dark">Dark Mode</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Application version
+            </label>
+            <input
+              type="text"
+              maxLength={40}
+              disabled={!canEdit}
+              value={form.appVersion || ''}
+              onChange={(e) => setForm((f) => ({ ...f, appVersion: e.target.value }))}
+              className="w-full h-10 px-3 rounded-lg bg-white dark:bg-[#0D1117] border border-slate-200 dark:border-slate-700 text-sm font-mono text-slate-900 dark:text-white disabled:opacity-60"
+            />
+          </div>
+        </div>
       </section>
 
       <section className="bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
@@ -236,8 +299,6 @@ export const AdminSettingsView: React.FC<Props> = ({ admin, onSettingsUpdated, o
         </div>
       )}
     </form>
-
-    <AdminPasswordChangeCard onChanged={() => onToast('Administrator password updated.')} />
     </div>
   );
 };

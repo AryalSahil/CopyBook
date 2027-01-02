@@ -154,10 +154,96 @@
         "registrationEnabled": { "type": "boolean" },
         "supportEmail": { "type": "string", "maxLength": 160 },
         "supportUrl": { "type": "string", "maxLength": 300 },
+        "logoUrl": { "type": "string", "maxLength": 500 },
+        "faviconUrl": { "type": "string", "maxLength": 500 },
+        "defaultTheme": { "type": "string", "enum": ["light", "dark", "system"] },
+        "appVersion": { "type": "string", "maxLength": 40 },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["appName", "appDescription", "landingAnnouncement", "globalBanner", "maintenanceMode", "registrationEnabled", "supportEmail", "supportUrl", "updatedAt"]
+    },
+    "MaintenanceConfig": {
+      "title": "MaintenanceConfig",
+      "description": "Global and granular maintenance controls managed by ADMIN or SUPER_ADMIN.",
+      "type": "object",
+      "properties": {
+        "entireApp": { "type": "boolean" },
+        "emergencyEnabled": { "type": "boolean" },
+        "scheduledEnabled": { "type": "boolean" },
+        "scheduledStartAt": { "type": "string", "maxLength": 40 },
+        "scheduledEndAt": { "type": "string", "maxLength": 40 },
+        "durationMinutes": { "type": "number" },
+        "heading": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 500 },
+        "announcement": { "type": "string", "maxLength": 300 },
+        "supportEmail": { "type": "string", "maxLength": 160 },
+        "supportUrl": { "type": "string", "maxLength": 300 },
+        "allowReadOnlyNotebooks": { "type": "boolean" },
+        "bypassEmails": { "type": "array", "maxItems": 50 },
+        "scopes": { "type": "object" },
+        "reason": { "type": "string", "maxLength": 300 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["entireApp", "emergencyEnabled", "scheduledEnabled", "scheduledStartAt", "scheduledEndAt", "durationMinutes", "heading", "description", "announcement", "supportEmail", "supportUrl", "allowReadOnlyNotebooks", "bypassEmails", "scopes", "reason", "updatedAt"]
+    },
+    "MaintenanceHistory": {
+      "title": "MaintenanceHistory",
+      "description": "Immutable history log of maintenance mode changes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "enum": ["ENABLED", "DISABLED", "SCHEDULED", "CANCELLED", "EMERGENCY_ENABLED", "UPDATED"] },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "startTime": { "type": "string", "maxLength": 40 },
+        "endTime": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "action", "actorUid", "actorEmail", "reason", "summary", "startTime", "endTime", "createdAt"]
+    },
+    "FeatureFlags": {
+      "title": "FeatureFlags",
+      "description": "Centralized feature toggle flags synced with server enforcement.",
+      "type": "object",
+      "properties": {
+        "newUserRegistration": { "type": "boolean" },
+        "googleSignIn": { "type": "boolean" },
+        "notebookCreation": { "type": "boolean" },
+        "notebookEditing": { "type": "boolean" },
+        "pdfExports": { "type": "boolean" },
+        "imageUploads": { "type": "boolean" },
+        "offlineSync": { "type": "boolean" },
+        "pwaInstallPrompts": { "type": "boolean" },
+        "publicSharing": { "type": "boolean" },
+        "announcements": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["newUserRegistration", "googleSignIn", "notebookCreation", "notebookEditing", "pdfExports", "imageUploads", "offlineSync", "pwaInstallPrompts", "publicSharing", "announcements", "updatedAt"]
+    },
+    "FeedbackTicket": {
+      "title": "FeedbackTicket",
+      "description": "Student-submitted feedback and issue report managed in admin support center.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userEmail": { "type": "string", "maxLength": 200 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["bug", "feature", "account", "pdf", "sync", "other"] },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "status": { "type": "string", "enum": ["new", "in_progress", "resolved", "closed"] },
+        "internalNotes": { "type": "string", "maxLength": 1500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "userEmail", "userName", "subject", "message", "category", "priority", "status", "internalNotes", "createdAt", "updatedAt"]
     },
     "Announcement": {
       "title": "Announcement",
@@ -171,6 +257,8 @@
         "published": { "type": "boolean" },
         "audience": { "type": "string", "enum": ["all", "students"] },
         "scheduledFor": { "type": "string", "maxLength": 40 },
+        "expiresAt": { "type": "string", "maxLength": 40 },
+        "important": { "type": "boolean" },
         "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "authorName": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -208,7 +296,7 @@
         "adminEmail": { "type": "string", "maxLength": 200 },
         "adminRole": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "SUPPORT"] },
         "action": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "targetType": { "type": "string", "enum": ["user", "notebook", "settings", "announcement", "admin", "system"] },
+        "targetType": { "type": "string", "enum": ["user", "notebook", "settings", "announcement", "admin", "system", "maintenance", "feature", "feedback", "security"] },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "summary": { "type": "string", "minLength": 1, "maxLength": 400 },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -248,6 +336,22 @@
     "/appSettings/{settingsId}": {
       "schema": { "$ref": "#/entities/AppSettings" },
       "description": "Global application settings managed strictly by SUPER_ADMIN."
+    },
+    "/maintenanceConfig/{docId}": {
+      "schema": { "$ref": "#/entities/MaintenanceConfig" },
+      "description": "Global and granular maintenance configuration."
+    },
+    "/maintenanceHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/MaintenanceHistory" },
+      "description": "Immutable history of maintenance activations, schedules, and deactivations."
+    },
+    "/featureFlags/{flagId}": {
+      "schema": { "$ref": "#/entities/FeatureFlags" },
+      "description": "Feature management toggle flags enforced across client and server."
+    },
+    "/feedbackTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/FeedbackTicket" },
+      "description": "Student feedback submissions and issue tracking tickets."
     },
     "/announcements/{announcementId}": {
       "schema": { "$ref": "#/entities/Announcement" },
