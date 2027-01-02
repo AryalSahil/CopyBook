@@ -36,6 +36,59 @@ export function getAlignedLineHeightPx(fontSizePx: number): number {
   return fontSizePx > 20 ? LINE_HEIGHT_PX * 2 : LINE_HEIGHT_PX;
 }
 
+/**
+ * Maps a screen/touch clientY coordinate to a zero-based ruled line index,
+ * accurately compensating for any CSS transform: scale(zoom) on the sheet.
+ */
+export function clientYToLineIndex(
+  clientY: number,
+  containerTopPx: number,
+  logicalHeightPx: number,
+  renderedHeightPx: number,
+  lineCount: number
+): number {
+  const safeLineCount = Math.max(1, lineCount);
+  const scale =
+    logicalHeightPx > 0 && renderedHeightPx > 0 ? renderedHeightPx / logicalHeightPx : 1;
+  const localY = (clientY - containerTopPx) / scale;
+  const rawIdx = Math.floor(localY / LINE_HEIGHT_PX);
+  return Math.max(0, Math.min(safeLineCount - 1, rawIdx));
+}
+
+/**
+ * Counts how many full LINE_HEIGHT_PX rows are occupied by content of a given
+ * unscaled pixel height (ignoring sub-pixel rounding noise).
+ */
+export function countOccupiedLines(occupiedHeightPx: number): number {
+  if (occupiedHeightPx <= 1) return 0;
+  return Math.ceil((occupiedHeightPx - 1) / LINE_HEIGHT_PX);
+}
+
+/**
+ * Reads intentional extra paragraph spacing lines shared by the live editor and
+ * PDF exporter. Recognizes `nb-space-1` (1 line), `nb-space-2` (2 lines), and
+ * explicit pixel `margin-bottom` values that are near whole line multiples.
+ */
+export function getBlockSpacingLines(
+  className = '',
+  styleMarginBottom = ''
+): number {
+  const tokens = className.split(/\s+/);
+  if (tokens.includes('nb-space-2')) return 2;
+  if (tokens.includes('nb-space-1')) return 1;
+
+  const trimmed = (styleMarginBottom || '').trim().toLowerCase();
+  if (!trimmed) return 0;
+  const pxMatch = trimmed.match(/^([\d.]+)px$/);
+  if (pxMatch) {
+    const px = Number(pxMatch[1]);
+    if (px >= LINE_HEIGHT_PX * 0.75) {
+      return Math.min(4, Math.round(px / LINE_HEIGHT_PX));
+    }
+  }
+  return 0;
+}
+
 export interface PaperLayout {
   paperSize: PaperSize;
   template: NotebookTemplate;

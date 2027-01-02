@@ -4,7 +4,9 @@ import {
   AlignJustify,
   AlignLeft,
   AlignRight,
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Bold,
   BookOpen,
   Check,
@@ -24,12 +26,15 @@ import {
   Italic,
   Link2,
   List,
+  ListMinus,
   ListOrdered,
+  ListPlus,
   Loader2,
   Maximize2,
   Minimize2,
   Minus,
   Palette,
+  Pilcrow,
   Plus,
   Redo2,
   RemoveFormatting,
@@ -65,7 +70,10 @@ import {
 } from '../lib/notebookService';
 import {
   LINE_HEIGHT_PX,
+  clientYToLineIndex,
+  countOccupiedLines,
   getAlignedLineHeightPx,
+  getBlockSpacingLines,
   getPaperLayout,
   snapHeightToGridPx,
 } from '../lib/paperLayout';
@@ -162,40 +170,91 @@ function focusAndPlaceCaret(el: HTMLElement, atEnd = true) {
   sel.addRange(range);
 }
 
+/** Computes effective CSS transform scale on an element (1 when unscaled). */
+function getEffectiveScale(el: HTMLElement): number {
+  const offsetH = el.offsetHeight;
+  if (!offsetH) return 1;
+  const rectH = el.getBoundingClientRect().height;
+  return rectH > 0 ? rectH / offsetH : 1;
+}
+
+/** Finds the direct child block inside an editor containing a given node. */
+function getDirectBlockChild(editorEl: HTMLElement, node: Node | null): HTMLElement | null {
+  let cur: Node | null = node;
+  while (cur && cur.parentNode !== editorEl) {
+    cur = cur.parentNode;
+  }
+  if (!cur || cur === editorEl) return null;
+  if (cur.nodeType === Node.ELEMENT_NODE) return cur as HTMLElement;
+  return null;
+}
+
+/** Checks whether a block element has no visible text, image, or table content. */
+function isBlockVisuallyEmpty(el: HTMLElement): boolean {
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'img' || tag === 'table' || tag === 'hr') return false;
+  if (el.querySelector('img, table, hr')) return false;
+  const txt = (el.textContent || '').replace(/\u00a0/g, ' ').replace(/\u200B/g, '');
+  return txt.trim().length === 0;
+}
+
+/** Wraps any stray direct text nodes inside the editor in <p> blocks so line indexing stays clean. */
+function ensureWrappedBlocks(editorEl: HTMLElement) {
+  const nodes = Array.from(editorEl.childNodes);
+  for (const node of nodes) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const txt = node.textContent || '';
+      if (txt.replace(/\u200B/g, '').length === 0) {
+        editorEl.removeChild(node);
+      } else {
+        const p = document.createElement('p');
+        editorEl.insertBefore(p, node);
+        p.appendChild(node);
+      }
+    }
+  }
+}
+
 /**
  * Ensures images, tables, headings, and multi-line blocks consume an exact
  * integer multiple of LINE_HEIGHT_PX so the following text always starts
- * precisely on the next blue horizontal rule.
+ * precisely on the next blue horizontal rule. Uses unscaled CSS heights so
+ * zoom levels and mobile viewport fitting stay exact, and preserves user
+ * spacing classes (`nb-space-1`, `nb-space-2`).
  */
 function snapBlocksToGrid(editorEl: HTMLElement | null) {
   if (!editorEl) return;
+  const scale = getEffectiveScale(editorEl);
   const children = Array.from(editorEl.children) as HTMLElement[];
   for (const child of children) {
     const tag = child.tagName.toLowerCase();
-    if (tag === 'img' || tag === 'table' || tag === 'blockquote' || tag === 'h1' || tag === 'h2' || tag === 'h3') {
-      // Clear any previous computed snap before re-measuring raw height
-      const prevMb = child.style.marginBottom;
-      if (prevMb && prevMb.endsWith('px')) {
-        child.style.marginBottom = '0px';
-      }
-      const rawH = child.getBoundingClientRect().height;
+    const extraSpacingPx = getBlockSpacingLines(child.className) * LINE_HEIGHT_PX;
+    const isMediaOrHeading =
+      tag === 'img' ||
+      tag === 'table' ||
+      tag === 'blockquote' ||
+      tag === 'h1' ||
+      tag === 'h2' ||
+      tag === 'h3';
+    const hasNestedMedia =
+      (tag === 'p' || tag === 'div') && Boolean(child.querySelector('img, table'));
+
+    if (isMediaOrHeading || hasNestedMedia) {
+      child.classList.add('nb-grid-snap');
+      child.style.marginBottom = '0px';
+      const rawH = child.getBoundingClientRect().height / scale;
       if (rawH > 0) {
         const snappedH = snapHeightToGridPx(rawH);
         const remainder = Math.round((snappedH - rawH) * 100) / 100;
-        child.style.marginBottom = remainder > 0.4 ? `${remainder}px` : '0px';
+        const totalMb = (remainder > 0.4 ? remainder : 0) + extraSpacingPx;
+        child.style.marginBottom = totalMb > 0 ? `${totalMb}px` : '0px';
+      } else if (extraSpacingPx > 0) {
+        child.style.marginBottom = `${extraSpacingPx}px`;
       }
     } else if (tag === 'p' || tag === 'div') {
-      // Also check direct images inside paragraphs
-      const nestedImgs = child.querySelectorAll('img');
-      if (nestedImgs.length > 0) {
-        child.style.marginBottom = '0px';
-        const rawH = child.getBoundingClientRect().height;
-        if (rawH > 0) {
-          const snappedH = snapHeightToGridPx(rawH);
-          const remainder = Math.round((snappedH - rawH) * 100) / 100;
-          child.style.marginBottom = remainder > 0.4 ? `${remainder}px` : '0px';
-        }
-      } else if (child.style.marginBottom) {
+      // Only clear inline marginBottom we previously injected; preserve intentional spacing!
+      if (child.classList.contains('nb-grid-snap')) {
+        child.classList.remove('nb-grid-snap');
         child.style.marginBottom = '';
       }
     }
@@ -227,6 +286,8 @@ export const NotebookEditor: React.FC<Props> = ({
   const [viewportH, setViewportH] = useState<number | null>(null);
   const [showCoverInView, setShowCoverInView] = useState<boolean>(notebook.includeCover);
   const [toolbarState, setToolbarState] = useState<ToolbarState>(DEFAULT_TOOLBAR_STATE);
+  const [activeLineNumber, setActiveLineNumber] = useState<number>(1);
+  const [activeBlockSpacing, setActiveBlockSpacing] = useState<0 | 1 | 2>(0);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   // Anchored popovers rendered outside overflow-x-auto toolbar
@@ -263,6 +324,7 @@ export const NotebookEditor: React.FC<Props> = ({
   const savedSelectionRef = useRef<Range | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const selectedImgRef = useRef<HTMLImageElement | null>(null);
+  const lastLinePosTsRef = useRef<number>(0);
 
   const layout = useMemo(
     () => getPaperLayout(notebook.paperSize, notebook.template),
@@ -382,7 +444,54 @@ export const NotebookEditor: React.FC<Props> = ({
       // Ignore queryCommandState errors on unsupported nodes
     }
 
+    const activeEditor = anchorEl?.closest('.notebook-editable') as HTMLElement | null;
+    if (activeEditor) {
+      const editorRect = activeEditor.getBoundingClientRect();
+      const scale = getEffectiveScale(activeEditor);
+      const blockEl = getDirectBlockChild(activeEditor, anchorNode);
+      const spacingLines = blockEl
+        ? getBlockSpacingLines(
+            blockEl.className,
+            blockEl.classList.contains('nb-grid-snap') ? '' : blockEl.style.marginBottom
+          )
+        : 0;
+      setActiveBlockSpacing(spacingLines >= 2 ? 2 : spacingLines === 1 ? 1 : 0);
+
+      let lineY: number | null = null;
+      try {
+        const range = sel.getRangeAt(0);
+        const rects = range.getClientRects();
+        if (rects.length > 0 && rects[0].height > 0) {
+          lineY = rects[0].top + rects[0].height * 0.5;
+        }
+      } catch {
+        lineY = null;
+      }
+      if (lineY === null && blockEl) {
+        lineY = blockEl.getBoundingClientRect().top + 10 * scale;
+      }
+      if (lineY !== null) {
+        const idx = clientYToLineIndex(
+          lineY,
+          editorRect.top,
+          activeEditor.offsetHeight || layout.bodyHeightPx,
+          editorRect.height,
+          layout.lineCount
+        );
+        setActiveLineNumber(idx + 1);
+      }
+    }
+
     setToolbarState({ bold, italic, underline, strike, align, ul, ol, block });
+  }, [layout.bodyHeightPx, layout.lineCount]);
+
+  // Keep Enter creating clean <p> lines consistently across Chrome/Safari/Firefox
+  useEffect(() => {
+    try {
+      document.execCommand('defaultParagraphSeparator', false, 'p');
+    } catch {
+      // Ignore unsupported browser command
+    }
   }, []);
 
   useEffect(() => {
@@ -1069,15 +1178,42 @@ export const NotebookEditor: React.FC<Props> = ({
   };
 
   const handleChangeFontSize = (nextSize: number) => {
+    if (readOnly) return;
     const lineH = getAlignedLineHeightPx(nextSize);
+    const activePg = pagesRef.current[activePageIndex];
+    const editorEl = activePg ? editorRefs.current[activePg.id] : null;
+    const sel = window.getSelection();
+    const anchorEl = sel?.anchorNode
+      ? sel.anchorNode.nodeType === Node.ELEMENT_NODE
+        ? (sel.anchorNode as HTMLElement)
+        : sel.anchorNode.parentElement
+      : null;
+    const activeHeading = anchorEl?.closest('h1, h2, h3') as HTMLElement | null;
+
     const appliedInline = applyInlineStyleToSelection({
       'font-size': `${nextSize}px`,
       'line-height': `${lineH}px`,
     });
     if (appliedInline) {
+      if (activeHeading && editorEl && editorEl.contains(activeHeading)) {
+        activeHeading.style.lineHeight = `${lineH}px`;
+        snapBlocksToGrid(editorEl);
+        if (activePg) handleFieldInput(activePg.id, activePageIndex, 'contentHtml');
+      }
       showToast(`Set selection to ${nextSize}px`);
       return;
     }
+
+    // If caret sits inside a heading with no selection, resize that entire heading block
+    if (activeHeading && editorEl && editorEl.contains(activeHeading) && activePg) {
+      activeHeading.style.fontSize = `${nextSize}px`;
+      activeHeading.style.lineHeight = `${lineH}px`;
+      snapBlocksToGrid(editorEl);
+      handleFieldInput(activePg.id, activePageIndex, 'contentHtml');
+      showToast(`Set heading to ${nextSize}px`);
+      return;
+    }
+
     setFontSize(nextSize);
     void updateNotebookMetadata(uid, notebook.id, { fontSize: nextSize });
     onNotebookUpdated({ ...notebook, fontSize: nextSize });
@@ -1189,8 +1325,285 @@ export const NotebookEditor: React.FC<Props> = ({
     handleFieldInput(activePg.id, activePageIndex, 'contentHtml');
   };
 
-  // Image click selection + resize + align + delete
-  const handleEditorClick = (e: React.MouseEvent<HTMLDivElement>) => {
+  /**
+   * Computes which horizontal ruled line was clicked/tapped (zoom- and touch-safe).
+   * If that line sits below existing content, inserts just enough blank `<p><br></p>`
+   * lines to reach it and drops the caret directly onto that line without shifting
+   * earlier paragraphs.
+   */
+  const positionCaretAtRuledLine = useCallback(
+    (pageId: string, pageIndex: number, clientY: number, forceIfInside = false) => {
+      if (readOnly) return false;
+      const now = Date.now();
+      if (now - lastLinePosTsRef.current < 80) return false;
+      const el = editorRefs.current[pageId];
+      if (!el) return false;
+
+      const elRect = el.getBoundingClientRect();
+      const scale = getEffectiveScale(el);
+      const targetLineIdx = clientYToLineIndex(
+        clientY,
+        elRect.top,
+        el.offsetHeight || layout.bodyHeightPx,
+        elRect.height,
+        layout.lineCount
+      );
+
+      // Measure bottom edge (in unscaled CSS px) of all existing blocks including margins
+      let occupiedPx = 0;
+      const children = Array.from(el.children) as HTMLElement[];
+      if (children.length > 0) {
+        const last = children[children.length - 1];
+        const lastRect = last.getBoundingClientRect();
+        const mb = parseFloat(window.getComputedStyle(last).marginBottom || '0') || 0;
+        occupiedPx = (lastRect.bottom - elRect.top) / scale + mb;
+      } else if (el.textContent && el.textContent.trim().length > 0) {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const r = range.getBoundingClientRect();
+        occupiedPx = (r.bottom - elRect.top) / scale;
+      }
+
+      const occupiedLines = countOccupiedLines(occupiedPx);
+      if (targetLineIdx < occupiedLines && !forceIfInside) {
+        return false;
+      }
+
+      lastLinePosTsRef.current = now;
+      setActivePageIndex(pageIndex);
+
+      if (targetLineIdx >= occupiedLines) {
+        ensureWrappedBlocks(el);
+        const linesToAdd = Math.min(
+          layout.lineCount - occupiedLines,
+          targetLineIdx - occupiedLines + 1
+        );
+        let lastCreated: HTMLElement | null = null;
+        for (let i = 0; i < linesToAdd; i++) {
+          const p = document.createElement('p');
+          p.innerHTML = '<br>';
+          el.appendChild(p);
+          lastCreated = p;
+        }
+        const focusTarget = lastCreated || (el.lastElementChild as HTMLElement | null);
+        if (focusTarget) {
+          el.focus();
+          const sel = window.getSelection();
+          if (sel) {
+            const range = document.createRange();
+            range.setStart(focusTarget, 0);
+            range.collapse(true);
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+          setActiveLineNumber(targetLineIdx + 1);
+          handleFieldInput(pageId, pageIndex, 'contentHtml');
+          saveSelection();
+          refreshToolbarState();
+          return true;
+        }
+      }
+
+      // Clicking left/right margin beside existing lines places caret at that line
+      if (forceIfInside && children.length > 0) {
+        let matchBlock: HTMLElement = children[children.length - 1];
+        for (const ch of children) {
+          const r = ch.getBoundingClientRect();
+          const mb = parseFloat(window.getComputedStyle(ch).marginBottom || '0') || 0;
+          const bottomScaled = r.bottom + mb * scale;
+          if (clientY <= bottomScaled) {
+            matchBlock = ch;
+            break;
+          }
+        }
+        el.focus();
+        const sel = window.getSelection();
+        if (sel) {
+          const range = document.createRange();
+          range.selectNodeContents(matchBlock);
+          range.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+        setActiveLineNumber(targetLineIdx + 1);
+        saveSelection();
+        refreshToolbarState();
+        return true;
+      }
+
+      return false;
+    },
+    [handleFieldInput, layout.bodyHeightPx, layout.lineCount, readOnly, refreshToolbarState]
+  );
+
+  // Get active editor & direct block child (creating one if editor is empty)
+  const getActiveBlockContext = () => {
+    const activePg = pagesRef.current[activePageIndex];
+    if (!activePg) return null;
+    const el = editorRefs.current[activePg.id];
+    if (!el) return null;
+
+    if (selectedImgRef.current && el.contains(selectedImgRef.current)) {
+      const imgBlock = getDirectBlockChild(el, selectedImgRef.current) || selectedImgRef.current;
+      return { activePg, el, block: imgBlock };
+    }
+
+    restoreSelection();
+    ensureWrappedBlocks(el);
+    const sel = window.getSelection();
+    let block = sel?.anchorNode ? getDirectBlockChild(el, sel.anchorNode) : null;
+    if (!block) {
+      if (el.lastElementChild) {
+        block = el.lastElementChild as HTMLElement;
+      } else {
+        const p = document.createElement('p');
+        p.innerHTML = '<br>';
+        el.appendChild(p);
+        block = p;
+      }
+    }
+    return { activePg, el, block };
+  };
+
+  const placeCaretInBlock = (el: HTMLElement, block: HTMLElement, atEnd = false) => {
+    el.focus();
+    const sel = window.getSelection();
+    if (!sel) return;
+    const range = document.createRange();
+    if (isBlockVisuallyEmpty(block)) {
+      range.setStart(block, 0);
+      range.collapse(true);
+    } else {
+      range.selectNodeContents(block);
+      range.collapse(!atEnd);
+    }
+    sel.removeAllRanges();
+    sel.addRange(range);
+    saveSelection();
+    refreshToolbarState();
+  };
+
+  const handleInsertBlankLine = () => {
+    if (readOnly) return;
+    const ctx = getActiveBlockContext();
+    if (!ctx) return;
+    const { activePg, el, block } = ctx;
+    const blank = document.createElement('p');
+    blank.innerHTML = '<br>';
+    el.insertBefore(blank, block.nextSibling);
+    snapBlocksToGrid(el);
+    handleFieldInput(activePg.id, activePageIndex, 'contentHtml');
+    refreshToolbarState();
+    showToast('Inserted blank line');
+  };
+
+  const handleRemoveBlankLine = () => {
+    if (readOnly) return;
+    const ctx = getActiveBlockContext();
+    if (!ctx) return;
+    const { activePg, el, block } = ctx;
+
+    let targetToRemove: HTMLElement | null = null;
+    let nextFocus: HTMLElement | null = null;
+    if (isBlockVisuallyEmpty(block)) {
+      if (el.children.length <= 1) {
+        showToast('Keeping the last line on the page');
+        return;
+      }
+      targetToRemove = block;
+      nextFocus = (block.previousElementSibling || block.nextElementSibling) as HTMLElement | null;
+    } else if (
+      block.nextElementSibling &&
+      isBlockVisuallyEmpty(block.nextElementSibling as HTMLElement)
+    ) {
+      targetToRemove = block.nextElementSibling as HTMLElement;
+      nextFocus = block;
+    } else if (
+      block.previousElementSibling &&
+      isBlockVisuallyEmpty(block.previousElementSibling as HTMLElement)
+    ) {
+      targetToRemove = block.previousElementSibling as HTMLElement;
+      nextFocus = block;
+    }
+
+    if (!targetToRemove) {
+      showToast('No blank line adjacent to cursor');
+      return;
+    }
+
+    targetToRemove.remove();
+    if (nextFocus) placeCaretInBlock(el, nextFocus, true);
+    snapBlocksToGrid(el);
+    handleFieldInput(activePg.id, activePageIndex, 'contentHtml');
+    refreshToolbarState();
+    showToast('Removed blank line');
+  };
+
+  const handleSetParagraphSpacing = (lines: 0 | 1 | 2) => {
+    if (readOnly) return;
+    const ctx = getActiveBlockContext();
+    if (!ctx) return;
+    const { activePg, el, block } = ctx;
+    const nextVal: 0 | 1 | 2 = activeBlockSpacing === lines && lines !== 0 ? 0 : lines;
+    block.classList.remove('nb-space-1', 'nb-space-2');
+    if (nextVal === 1) block.classList.add('nb-space-1');
+    if (nextVal === 2) block.classList.add('nb-space-2');
+    setActiveBlockSpacing(nextVal);
+    snapBlocksToGrid(el);
+    handleFieldInput(activePg.id, activePageIndex, 'contentHtml');
+    refreshToolbarState();
+    showToast(nextVal === 0 ? 'Standard single spacing' : `Added ${nextVal}-line spacing below`);
+  };
+
+  const handleInsertParagraphBelow = () => {
+    if (readOnly) return;
+    const ctx = getActiveBlockContext();
+    if (!ctx) return;
+    const { activePg, el, block } = ctx;
+    const p = document.createElement('p');
+    p.innerHTML = '<br>';
+    el.insertBefore(p, block.nextSibling);
+    placeCaretInBlock(el, p, false);
+    snapBlocksToGrid(el);
+    handleFieldInput(activePg.id, activePageIndex, 'contentHtml');
+    refreshToolbarState();
+  };
+
+  const handleMoveActiveBlock = (dir: 'up' | 'down') => {
+    if (readOnly) return;
+    const ctx = getActiveBlockContext();
+    if (!ctx) return;
+    const { activePg, el, block } = ctx;
+    if (dir === 'up') {
+      const prev = block.previousElementSibling;
+      if (!prev) {
+        showToast('Already at the top line');
+        return;
+      }
+      el.insertBefore(block, prev);
+    } else {
+      const next = block.nextElementSibling;
+      if (!next) {
+        showToast('Already at the bottom line');
+        return;
+      }
+      el.insertBefore(next, block);
+    }
+    snapBlocksToGrid(el);
+    if (!selectedImgRef.current || !block.contains(selectedImgRef.current)) {
+      placeCaretInBlock(el, block, true);
+    }
+    handleFieldInput(activePg.id, activePageIndex, 'contentHtml');
+    refreshToolbarState();
+    showToast(dir === 'up' ? 'Moved up' : 'Moved down');
+  };
+
+  // Image click selection + empty ruled-line click-to-position
+  const handleEditorClick = (
+    e: React.MouseEvent<HTMLDivElement>,
+    pageId?: string,
+    pageIndex?: number
+  ) => {
     const target = e.target as HTMLElement;
     if (target.tagName.toLowerCase() === 'img') {
       const img = target as HTMLImageElement;
@@ -1219,6 +1632,14 @@ export const NotebookEditor: React.FC<Props> = ({
     if (selectedImgRef.current) {
       clearSelectedImage();
     }
+
+    // Clicking empty space on any ruled line below existing content positions the caret right there
+    if (pageId !== undefined && pageIndex !== undefined && target === e.currentTarget) {
+      if (positionCaretAtRuledLine(pageId, pageIndex, e.clientY, false)) {
+        return;
+      }
+    }
+
     refreshToolbarState();
   };
 
@@ -1248,6 +1669,35 @@ export const NotebookEditor: React.FC<Props> = ({
       setSelectedImageAlign(patch.align);
     }
     handleFieldInput(activePg.id, activePageIndex, 'contentHtml');
+  };
+
+  const moveSelectedImage = (dir: 'up' | 'down') => {
+    if (readOnly) return;
+    const img = selectedImgRef.current;
+    const activePg = pagesRef.current[activePageIndex];
+    if (!img || !activePg) return;
+    const el = editorRefs.current[activePg.id];
+    if (!el || !el.contains(img)) return;
+
+    const block = getDirectBlockChild(el, img) || img;
+    if (dir === 'up') {
+      const prev = block.previousElementSibling;
+      if (!prev) {
+        showToast('Image is already at the top');
+        return;
+      }
+      el.insertBefore(block, prev);
+    } else {
+      const next = block.nextElementSibling;
+      if (!next) {
+        showToast('Image is already at the bottom');
+        return;
+      }
+      el.insertBefore(next, block);
+    }
+    snapBlocksToGrid(el);
+    handleFieldInput(activePg.id, activePageIndex, 'contentHtml');
+    showToast(dir === 'up' ? 'Moved image up' : 'Moved image down');
   };
 
   const deleteSelectedImage = () => {
@@ -1728,6 +2178,40 @@ export const NotebookEditor: React.FC<Props> = ({
         />
         <ToolbarBtn icon={RemoveFormatting} title="Clear formatting" onClick={() => execFormat('removeFormat')} />
         <Divider />
+        <ToolbarBtn icon={ListPlus} title="Insert blank line below" onClick={handleInsertBlankLine} />
+        <ToolbarBtn icon={ListMinus} title="Remove blank line" onClick={handleRemoveBlankLine} />
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => handleSetParagraphSpacing(1)}
+          title="Toggle 1-line spacing below paragraph"
+          aria-pressed={activeBlockSpacing === 1}
+          className={`h-8 px-2 rounded-md text-[11px] font-mono-num font-medium transition-colors shrink-0 ${
+            activeBlockSpacing === 1
+              ? 'bg-[#1E3A5F] text-white dark:bg-blue-600'
+              : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+          }`}
+        >
+          1L
+        </button>
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => handleSetParagraphSpacing(2)}
+          title="Toggle 2-line spacing below paragraph"
+          aria-pressed={activeBlockSpacing === 2}
+          className={`h-8 px-2 rounded-md text-[11px] font-mono-num font-medium transition-colors shrink-0 ${
+            activeBlockSpacing === 2
+              ? 'bg-[#1E3A5F] text-white dark:bg-blue-600'
+              : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+          }`}
+        >
+          2L
+        </button>
+        <ToolbarBtn icon={Pilcrow} title="Insert new paragraph below" onClick={handleInsertParagraphBelow} />
+        <ToolbarBtn icon={ArrowUp} title="Move paragraph/block up" onClick={() => handleMoveActiveBlock('up')} />
+        <ToolbarBtn icon={ArrowDown} title="Move paragraph/block down" onClick={() => handleMoveActiveBlock('down')} />
+        <Divider />
         <button
           type="button"
           onMouseDown={(e) => e.preventDefault()}
@@ -1809,6 +2293,9 @@ export const NotebookEditor: React.FC<Props> = ({
             active={selectedImageAlign === 'right'}
             onClick={() => updateSelectedImageStyle({ align: 'right' })}
           />
+          <span className="h-4 w-px bg-slate-300 dark:bg-slate-600 mx-0.5" />
+          <ContextBtn label="Move Up" icon={ArrowUp} onClick={() => moveSelectedImage('up')} />
+          <ContextBtn label="Move Down" icon={ArrowDown} onClick={() => moveSelectedImage('down')} />
           <span className="h-4 w-px bg-slate-300 dark:bg-slate-600 mx-0.5" />
           <ContextBtn label="Remove" danger onClick={deleteSelectedImage} />
         </div>
@@ -2124,11 +2611,9 @@ export const NotebookEditor: React.FC<Props> = ({
                           {/* Main Notes Column */}
                           <div
                             className="flex-1 paper-ruled-bg px-6 flex flex-col min-h-0 cursor-text"
-                            onMouseDown={(e) => {
+                            onClick={(e) => {
                               if (e.target === e.currentTarget) {
-                                e.preventDefault();
-                                const el = editorRefs.current[pg.id];
-                                if (el) focusAndPlaceCaret(el, true);
+                                positionCaretAtRuledLine(pg.id, idx, e.clientY, true);
                               }
                             }}
                           >
@@ -2141,7 +2626,7 @@ export const NotebookEditor: React.FC<Props> = ({
                               data-placeholder={idx === 0 ? 'Write your main lecture notes here...' : ''}
                               onInput={() => handleFieldInput(pg.id, idx, 'contentHtml')}
                               onPaste={(e) => handlePaste(e, idx, pg.id)}
-                              onClick={handleEditorClick}
+                              onClick={(e) => handleEditorClick(e, pg.id, idx)}
                               onKeyDown={(e) => void handleEditorKeyDown(e, idx, pg)}
                               onKeyUp={refreshToolbarState}
                               onBlur={() => void persistPage(pg.id)}
@@ -2189,11 +2674,9 @@ export const NotebookEditor: React.FC<Props> = ({
                           paddingRight: layout.contentRightPx,
                         }}
                         className={`shrink-0 ${paperBgClass} cursor-text relative`}
-                        onMouseDown={(e) => {
+                        onClick={(e) => {
                           if (e.target === e.currentTarget) {
-                            e.preventDefault();
-                            const el = editorRefs.current[pg.id];
-                            if (el) focusAndPlaceCaret(el, true);
+                            positionCaretAtRuledLine(pg.id, idx, e.clientY, true);
                           }
                         }}
                       >
@@ -2205,12 +2688,12 @@ export const NotebookEditor: React.FC<Props> = ({
                           suppressContentEditableWarning
                           data-placeholder={
                             idx === 0
-                              ? 'Start writing your notes here... Text aligns line-by-line and continues automatically onto the next sheet.'
+                              ? 'Click any ruled line to start writing... Text aligns line-by-line and continues automatically onto the next sheet.'
                               : ''
                           }
                           onInput={() => handleFieldInput(pg.id, idx, 'contentHtml')}
                           onPaste={(e) => handlePaste(e, idx, pg.id)}
-                          onClick={handleEditorClick}
+                          onClick={(e) => handleEditorClick(e, pg.id, idx)}
                           onKeyDown={(e) => void handleEditorKeyDown(e, idx, pg)}
                           onKeyUp={refreshToolbarState}
                           onBlur={() => void persistPage(pg.id)}
@@ -2282,6 +2765,9 @@ export const NotebookEditor: React.FC<Props> = ({
           </button>
           <span className="text-xs font-mono-num text-slate-700 dark:text-slate-300 whitespace-nowrap">
             Page {Math.min(activePageIndex + 1, Math.max(1, pages.length))} / {Math.max(1, pages.length)}
+            <span className="hidden sm:inline text-slate-400 dark:text-slate-500">
+              {' · '}Line {Math.min(activeLineNumber, layout.lineCount)}/{layout.lineCount}
+            </span>
           </span>
           <button
             type="button"

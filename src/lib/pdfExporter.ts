@@ -4,6 +4,7 @@ import {
   PaperLayout,
   cssPxToPt,
   getAlignedLineHeightPx,
+  getBlockSpacingLines,
   getPaperLayout,
   pxToMm,
 } from './paperLayout';
@@ -639,6 +640,17 @@ async function renderHtmlIntoBox(
     lineHeightMm: baseLineMm,
   });
 
+  const advanceExtraSpacing = (el: HTMLElement) => {
+    const isSnapped = el.classList.contains('nb-grid-snap');
+    const extraLines = getBlockSpacingLines(
+      el.className,
+      isSnapped ? '' : el.style.marginBottom
+    );
+    if (extraLines > 0) {
+      bandTopRef.topY = Math.min(boxMaxY, bandTopRef.topY + extraLines * ctx.lineHeightMm);
+    }
+  };
+
   const renderElement = async (node: Node, indentMm = 0) => {
     if (bandTopRef.topY + ctx.lineHeightMm > boxMaxY + 0.5) return;
 
@@ -719,6 +731,7 @@ async function renderHtmlIntoBox(
         ctx.doc.addImage(resolved.dataUrl, resolved.format, imgX, bandTopRef.topY, w, h);
         // Snap bottom edge strictly to next ruled line band!
         bandTopRef.topY = snapBandTopY(localCtx, bandTopRef.topY + h);
+        advanceExtraSpacing(el);
       } catch {
         // Gracefully skip unsupported binary encodings
       }
@@ -746,7 +759,7 @@ async function renderHtmlIntoBox(
           const lines = txt ? ctx.doc.splitTextToSize(txt, colW - 4) : [''];
           const lineStepMm = Math.max(4.4, cellFontPt * 0.48);
           rowH = Math.max(rowH, Math.ceil((lines.length * lineStepMm + 2.4) / ctx.lineHeightMm) * ctx.lineHeightMm);
-          return { lines, isHeader, lineStepMm };
+          return { lines, isHeader, lineStepMm, align: getAlign(c) };
         });
 
         wrappedCells.forEach((cell, cIdx) => {
@@ -772,12 +785,19 @@ async function renderHtmlIntoBox(
           const totalTextH = cell.lines.length * cell.lineStepMm;
           const startTextY = ty + (rowH - totalTextH) / 2 + cell.lineStepMm * 0.78;
           cell.lines.forEach((l: string, lIdx: number) => {
-            ctx.doc.text(l, cx + 2, startTextY + lIdx * cell.lineStepMm);
+            if (cell.align === 'center') {
+              ctx.doc.text(l, cx + colW / 2, startTextY + lIdx * cell.lineStepMm, { align: 'center' });
+            } else if (cell.align === 'right') {
+              ctx.doc.text(l, cx + colW - 2, startTextY + lIdx * cell.lineStepMm, { align: 'right' });
+            } else {
+              ctx.doc.text(l, cx + 2, startTextY + lIdx * cell.lineStepMm);
+            }
           });
         });
         ty += rowH;
       }
       bandTopRef.topY = snapBandTopY(localCtx, ty);
+      advanceExtraSpacing(el);
       return;
     }
 
@@ -828,13 +848,22 @@ async function renderHtmlIntoBox(
           await renderElement(nl, listIndent);
         }
       }
+      advanceExtraSpacing(el);
       return;
     }
 
     if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4') {
       const scaleMap: Record<string, number> = { h1: 1.48, h2: 1.25, h3: 1.1, h4: 1.02 };
-      const px = ctx.baseFontSizePx * (scaleMap[tag] || 1.1);
-      const headingLhMm = px > 24 ? ctx.lineHeightMm * 2 : ctx.lineHeightMm;
+      const defaultPx = ctx.baseFontSizePx * (scaleMap[tag] || 1.1);
+      const explicitPx = parseCssFontSizePx(el.style.fontSize, ctx.baseFontSizePx);
+      const px = explicitPx && explicitPx >= 8 && explicitPx <= 48 ? explicitPx : defaultPx;
+      const explicitLhPx = parseCssFontSizePx(el.style.lineHeight, px);
+      const headingLhMm =
+        explicitLhPx && explicitLhPx >= 16
+          ? Math.max(1, Math.round(pxToMm(explicitLhPx) / ctx.lineHeightMm)) * ctx.lineHeightMm
+          : px > 24
+          ? ctx.lineHeightMm * 2
+          : ctx.lineHeightMm;
       const runs: TextRun[] = [];
       collectRuns(
         el,
@@ -861,6 +890,7 @@ async function renderHtmlIntoBox(
       } else {
         bandTopRef.topY += headingLhMm;
       }
+      advanceExtraSpacing(el);
       return;
     }
 
@@ -876,6 +906,7 @@ async function renderHtmlIntoBox(
         for (const child of Array.from(el.childNodes)) {
           await renderElement(child, indentMm + extraIndent + bqIndent);
         }
+        advanceExtraSpacing(el);
         return;
       }
 
@@ -916,6 +947,7 @@ async function renderHtmlIntoBox(
           );
         }
       }
+      advanceExtraSpacing(el);
       return;
     }
 

@@ -227,6 +227,22 @@
   line-height: var(--nb-text-lh);
 }
 
+.notebook-editable p:empty::after,
+.notebook-editable div:empty::after {
+  content: '\00a0';
+  display: inline-block;
+  width: 0;
+}
+
+/* Intentional paragraph spacing snapped cleanly to ruled lines (shared with PDF export) */
+.notebook-editable .nb-space-1 {
+  margin-bottom: var(--nb-line-h);
+}
+
+.notebook-editable .nb-space-2 {
+  margin-bottom: calc(var(--nb-line-h) * 2);
+}
+
 .notebook-editable ul {
   list-style-type: disc;
   padding-left: 1.6em;
