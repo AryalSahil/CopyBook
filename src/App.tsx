@@ -71,6 +71,9 @@ import { ThemeToggle } from './components/ThemeToggle';
 const AdminPanel = lazy(() =>
   import('./components/admin/AdminPanel').then((m) => ({ default: m.AdminPanel }))
 );
+const AdminLoginPage = lazy(() =>
+  import('./components/admin/AdminLoginPage').then((m) => ({ default: m.AdminLoginPage }))
+);
 
 const EMPTY_SHELF_IMG = '/src/assets/images/study_desk_editorial_1798822074908.jpg';
 
@@ -94,9 +97,12 @@ function CopyBookApp() {
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const isOnline = useOnlineStatus();
 
-  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.location.pathname.startsWith('/admin') : false
+  const [currentPath, setCurrentPath] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
   );
+  const isAdminLoginRoute =
+    currentPath === '/admin/login' || currentPath.startsWith('/admin/login/');
+  const isAdminRoute = !isAdminLoginRoute && currentPath.startsWith('/admin');
   const [adminAccess, setAdminAccess] = useState<AdminAccessInfo>({
     isAdmin: false,
     role: null,
@@ -136,7 +142,7 @@ function CopyBookApp() {
     if (typeof window !== 'undefined' && window.location.pathname !== path) {
       window.history.pushState({}, '', path);
     }
-    setIsAdminRoute(path.startsWith('/admin'));
+    setCurrentPath(path);
     if (path.startsWith('/admin')) {
       setActiveNotebook(null);
     }
@@ -144,7 +150,7 @@ function CopyBookApp() {
 
   useEffect(() => {
     const onPopState = () => {
-      setIsAdminRoute(window.location.pathname.startsWith('/admin'));
+      setCurrentPath(window.location.pathname);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -477,6 +483,24 @@ function CopyBookApp() {
     );
   }
 
+  // Dedicated password-only /admin/login page
+  if (isAdminLoginRoute) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen flex items-center justify-center bg-[#F4F5F7] dark:bg-[#0D1117]">
+            <Loader2 className="w-6 h-6 animate-spin text-[#1E3A5F] dark:text-blue-400" />
+          </div>
+        }
+      >
+        <AdminLoginPage
+          onSuccess={() => navigateTo('/admin')}
+          onBackToHome={() => navigateTo('/')}
+        />
+      </Suspense>
+    );
+  }
+
   // Dedicated /admin portal — never blocked by maintenance mode
   if (isAdminRoute) {
     return (
@@ -492,6 +516,7 @@ function CopyBookApp() {
           access={adminAccess}
           loadingAccess={Boolean(user) && loadingAdminAccess}
           onBackToApp={() => navigateTo('/')}
+          onRequireLogin={() => navigateTo('/admin/login')}
           onSignIn={() => {
             navigateTo('/');
             setUnauthScreen('login');
@@ -513,6 +538,7 @@ function CopyBookApp() {
             onGetStarted={() => setUnauthScreen('signup')}
             onLogin={() => setUnauthScreen('login')}
             onOpenDashboard={() => setUnauthScreen('login')}
+            onAdminLogin={() => navigateTo('/admin/login')}
           />
           <PWAStatusBanner />
         </>

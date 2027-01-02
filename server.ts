@@ -7,6 +7,7 @@ import JSZip from 'jszip';
 import { GoogleGenAI } from '@google/genai';
 import { getApp, getApps, initializeApp as initializeAdminApp } from 'firebase-admin/app';
 import { getAuth as getAdminAuth } from 'firebase-admin/auth';
+import { getValidAdminSession, registerAdminAuthRoutes } from './server/adminAuth';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -264,6 +265,7 @@ function mapGeminiError(err: unknown): { status: number; message: string; code: 
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(express.json({ limit: '30mb' }));
 
@@ -271,12 +273,17 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  // Dedicated password-based admin authentication & session management
+  registerAdminAuthRoutes(app);
+
   // Server-side Firebase ID token verification (no IAM required on Starter Tier)
   app.post('/api/admin/verify', async (req, res) => {
     try {
+      const adminSession = getValidAdminSession(req);
       const decoded = await verifyBearerIdToken(req);
       return res.json({
         verified: true,
+        adminSessionActive: Boolean(adminSession),
         uid: decoded.uid,
         email: decoded.email || null,
         emailVerified: Boolean(decoded.email_verified),
@@ -291,9 +298,21 @@ async function startServer() {
 
   app.get('/api/admin/capabilities', async (req, res) => {
     try {
+      const adminSession = getValidAdminSession(req);
+      if (adminSession) {
+        return res.json({
+          sessionAuthenticated: true,
+          idTokenVerification: true,
+          firestoreRulesRbac: true,
+          authLevelUserDeletion: false,
+          customTokenClaims: false,
+          note: 'Password-based admin session and server-side Firebase ID token verification are active. Account suspension, disablement, soft-deletion, roles, settings, announcements, and immutable audit logs are enforced via Firestore Security Rules. Firebase Auth-level user deletion and custom claims require upgrading to a user-owned Google Cloud project with IAM roles.',
+        });
+      }
       const decoded = await verifyBearerIdToken(req);
       return res.json({
         uid: decoded.uid,
+        sessionAuthenticated: false,
         idTokenVerification: true,
         firestoreRulesRbac: true,
         authLevelUserDeletion: false,

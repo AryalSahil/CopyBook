@@ -29,6 +29,7 @@ interface Props {
   onGetStarted: () => void;
   onLogin: () => void;
   onOpenDashboard: () => void;
+  onAdminLogin?: () => void;
 }
 
 type PreviewTab = 'dashboard' | 'create' | 'editor' | 'mobile' | 'pdf';
@@ -183,6 +184,7 @@ export const LandingPage: React.FC<Props> = ({
   onGetStarted,
   onLogin,
   onOpenDashboard,
+  onAdminLogin,
 }) => {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [previewTab, setPreviewTab] = useState<PreviewTab>('editor');
@@ -925,9 +927,21 @@ export const LandingPage: React.FC<Props> = ({
             </button>
           </div>
 
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            © {new Date().getFullYear()} CopyBook. All rights reserved.
-          </p>
+          <div className="flex flex-col items-start md:items-end gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+            <p>© {new Date().getFullYear()} CopyBook. All rights reserved.</p>
+            <a
+              href="/admin/login"
+              onClick={(e) => {
+                if (onAdminLogin) {
+                  e.preventDefault();
+                  onAdminLogin();
+                }
+              }}
+              className="text-[11px] text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300 transition-colors"
+            >
+              Admin Login
+            </a>
+          </div>
         </div>
       </footer>
 

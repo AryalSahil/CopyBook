@@ -7,6 +7,7 @@ import {
   saveAppSettings,
 } from '../../lib/adminService';
 import { AdminRole, AppSettings } from '../../types/notebook';
+import { AdminPasswordChangeCard } from './AdminPasswordChangeCard';
 
 interface Props {
   admin: { uid: string; email: string; role: AdminRole };
@@ -75,7 +76,8 @@ export const AdminSettingsView: React.FC<Props> = ({ admin, onSettingsUpdated, o
   }
 
   return (
-    <form onSubmit={handleSave} className="max-w-3xl space-y-6">
+    <div className="max-w-3xl space-y-6">
+    <form onSubmit={handleSave} className="space-y-6">
       {!canEdit && (
         <div className="flex items-center gap-2.5 p-3.5 rounded-xl bg-slate-100 dark:bg-slate-800/70 text-xs text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
           <Lock className="w-4 h-4 shrink-0" />
@@ -234,5 +236,8 @@ export const AdminSettingsView: React.FC<Props> = ({ admin, onSettingsUpdated, o
         </div>
       )}
     </form>
+
+    <AdminPasswordChangeCard onChanged={() => onToast('Administrator password updated.')} />
+    </div>
   );
 };

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   ArrowLeft,
@@ -14,6 +14,7 @@ import {
   Settings,
   Shield,
   ShieldAlert,
+  ShieldCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -21,6 +22,10 @@ import {
   AdminAccessInfo,
   logAdminAction,
 } from '../../lib/adminService';
+import {
+  logoutAdminSession,
+  validateAdminSession,
+} from '../../lib/adminAuthClient';
 import { AppSettings } from '../../types/notebook';
 import { ThemeToggle } from '../ThemeToggle';
 import { AdminOverview } from './AdminOverview';
@@ -31,6 +36,7 @@ import { AdminAnnouncementsView } from './AdminAnnouncementsView';
 import { AdminRolesView } from './AdminRolesView';
 import { AdminLogsView } from './AdminLogsView';
 import { AdminSettingsView } from './AdminSettingsView';
+import { AdminPasswordChangeCard } from './AdminPasswordChangeCard';
 
 type AdminTab =
   | 'overview'
@@ -47,6 +53,7 @@ interface Props {
   access: AdminAccessInfo;
   loadingAccess: boolean;
   onBackToApp: () => void;
+  onRequireLogin: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
   onSettingsUpdated: (next: AppSettings) => void;
@@ -68,6 +75,7 @@ export const AdminPanel: React.FC<Props> = ({
   access,
   loadingAccess,
   onBackToApp,
+  onRequireLogin,
   onSignIn,
   onSignOut,
   onSettingsUpdated,
@@ -75,6 +83,11 @@ export const AdminPanel: React.FC<Props> = ({
   const [tab, setTab] = useState<AdminTab>('overview');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [sessionChecking, setSessionChecking] = useState(true);
+  const [sessionValid, setSessionValid] = useState(false);
+  const [mustChangePassword, setMustChangePassword] = useState(false);
+  const [sessionExpiresAt, setSessionExpiresAt] = useState<number | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
   const loggedLoginRef = useRef(false);
 
   const showToast = (msg: string) => {
@@ -82,8 +95,54 @@ export const AdminPanel: React.FC<Props> = ({
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3000);
   };
 
+  const checkSession = useCallback(async () => {
+    try {
+      const res = await validateAdminSession();
+      if (!res.authenticated) {
+        setSessionValid(false);
+        setSessionChecking(false);
+        onRequireLogin();
+        return;
+      }
+      setSessionValid(true);
+      setMustChangePassword(Boolean(res.mustChangePassword));
+      setSessionExpiresAt(res.expiresAt);
+      setSessionChecking(false);
+    } catch {
+      setSessionValid(false);
+      setSessionChecking(false);
+      onRequireLogin();
+    }
+  }, [onRequireLogin]);
+
   useEffect(() => {
-    if (user && access.isAdmin && access.role && !loggedLoginRef.current) {
+    void checkSession();
+    const timer = window.setInterval(() => {
+      void checkSession();
+    }, 120_000);
+    return () => window.clearInterval(timer);
+  }, [checkSession]);
+
+  const handleAdminLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await logoutAdminSession();
+    } finally {
+      setSessionValid(false);
+      setLoggingOut(false);
+      onRequireLogin();
+    }
+  };
+
+  useEffect(() => {
+    if (
+      sessionValid &&
+      !mustChangePassword &&
+      user &&
+      access.isAdmin &&
+      access.role &&
+      !loggedLoginRef.current
+    ) {
       loggedLoginRef.current = true;
       void logAdminAction(
         { uid: user.uid, email: user.email || '', role: access.role },
@@ -95,87 +154,165 @@ export const AdminPanel: React.FC<Props> = ({
         }
       );
     }
-  }, [user, access.isAdmin, access.role]);
+  }, [sessionValid, mustChangePassword, user, access.isAdmin, access.role]);
+
+  if (sessionChecking || !sessionValid) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F4F5F7] dark:bg-[#0D1117]">
+        <div className="flex items-center gap-2.5 text-sm text-slate-600 dark:text-slate-300">
+          <Loader2 className="w-5 h-5 animate-spin text-[#1E3A5F] dark:text-blue-400" />
+          {sessionChecking
+            ? 'Verifying administrator session...'
+            : 'Redirecting to admin login...'}
+        </div>
+      </div>
+    );
+  }
+
+  if (mustChangePassword) {
+    return (
+      <div className="min-h-screen flex flex-col bg-[#F4F5F7] dark:bg-[#0D1117]">
+        <header className="h-16 px-4 sm:px-8 bg-white dark:bg-[#11161D] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-[#1E3A5F] text-white flex items-center justify-center">
+              <Shield className="w-4 h-4" />
+            </div>
+            <span className="font-display text-sm font-bold text-slate-900 dark:text-white">
+              CopyBook Admin Security
+            </span>
+          </div>
+          <ThemeToggle variant="icon" />
+        </header>
+        <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
+          <div className="max-w-lg w-full">
+            <AdminPasswordChangeCard
+              required
+              onChanged={() => {
+                setMustChangePassword(false);
+                showToast('Administrator password updated.');
+                void checkSession();
+              }}
+              onLogout={() => void handleAdminLogout()}
+            />
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   if (loadingAccess) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F4F5F7] dark:bg-[#0D1117]">
         <div className="flex items-center gap-2.5 text-sm text-slate-600 dark:text-slate-300">
           <Loader2 className="w-5 h-5 animate-spin text-[#1E3A5F] dark:text-blue-400" />
-          Verifying administrator access...
+          Verifying administrator role...
         </div>
       </div>
     );
   }
 
-  if (!user) {
-    return (
-      <div className="min-h-screen flex items-center justify-center p-6 bg-[#F4F5F7] dark:bg-[#0D1117]">
-        <div className="max-w-md w-full bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-5">
-          <div className="w-12 h-12 rounded-xl bg-[#1E3A5F] text-white flex items-center justify-center mx-auto">
-            <Shield className="w-6 h-6" />
-          </div>
-          <div className="space-y-1.5">
-            <h1 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
-              Admin Sign-In Required
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              Sign in with an authorized administrator account to access the CopyBook control panel.
-            </p>
-          </div>
-          <div className="flex flex-col sm:flex-row gap-2.5 justify-center">
-            <button
-              type="button"
-              onClick={onSignIn}
-              className="h-10 px-5 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-sm font-medium"
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={onBackToApp}
-              className="h-10 px-5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium"
-            >
-              Back to CopyBook
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  if (!user || !access.isAdmin || !access.role) {
+    const expiryLabel = sessionExpiresAt
+      ? new Date(sessionExpiresAt).toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : null;
 
-  if (!access.isAdmin || !access.role) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-6 bg-[#F4F5F7] dark:bg-[#0D1117]">
-        <div className="max-w-md w-full bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-5">
-          <div className="w-12 h-12 rounded-xl bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto">
-            <ShieldAlert className="w-6 h-6" />
+      <div className="min-h-screen flex flex-col bg-[#F4F5F7] dark:bg-[#0D1117]">
+        <header className="h-16 px-4 sm:px-8 bg-white dark:bg-[#11161D] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-[#1E3A5F] text-white flex items-center justify-center shrink-0">
+              <Shield className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="font-display text-sm font-bold text-slate-900 dark:text-white truncate">
+                CopyBook Admin Console
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                Password Session Active
+              </div>
+            </div>
           </div>
-          <div className="space-y-1.5">
-            <h1 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
-              Access Restricted
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              Your account (<strong>{user.email}</strong>) is not authorized to access the CopyBook admin panel.
-            </p>
-          </div>
-          <div className="flex flex-col sm:flex-row gap-2.5 justify-center">
+          <div className="flex items-center gap-2 shrink-0">
+            <ThemeToggle variant="icon" />
             <button
               type="button"
-              onClick={onBackToApp}
-              className="h-10 px-5 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-sm font-medium"
+              disabled={loggingOut}
+              onClick={() => void handleAdminLogout()}
+              className="h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center gap-1.5"
             >
-              Return to Dashboard
-            </button>
-            <button
-              type="button"
-              onClick={onSignOut}
-              className="h-10 px-5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium"
-            >
+              <LogOut className="w-3.5 h-3.5" />
               Sign Out
             </button>
           </div>
-        </div>
+        </header>
+
+        <main className="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-8 space-y-6">
+          <div className="bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <h1 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                  Administrator Session Verified
+                </h1>
+                <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                  You are signed into the CopyBook admin security portal with a server-verified session
+                  {expiryLabel ? ` (expires around ${expiryLabel})` : ''}.
+                </p>
+              </div>
+            </div>
+
+            {user ? (
+              <div className="p-3.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300">
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
+                  Your currently signed-in student account (<strong>{user.email}</strong>) does not have a{' '}
+                  <strong>SUPER_ADMIN</strong>, <strong>ADMIN</strong>, or <strong>SUPPORT</strong> Firestore role.
+                  Student accounts are never granted database admin privileges.
+                </div>
+              </div>
+            ) : (
+              <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-[#0D1117] border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                To manage Firestore-protected users, notebooks, announcements, roles, and audit logs, also authenticate with an authorized Firebase administrator account (<strong>SUPER_ADMIN</strong>, <strong>ADMIN</strong>, or <strong>SUPPORT</strong>).
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={user ? onSignOut : onSignIn}
+                className="h-9 px-4 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-xs font-medium transition-colors"
+              >
+                {user ? 'Switch to Authorized Admin Account' : 'Connect Authorized Admin Account'}
+              </button>
+              <button
+                type="button"
+                onClick={onBackToApp}
+                className="h-9 px-4 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Back to CopyBook
+              </button>
+            </div>
+          </div>
+
+          <AdminPasswordChangeCard
+            onChanged={() => {
+              showToast('Administrator password updated.');
+              void checkSession();
+            }}
+          />
+        </main>
+
+        {toast && (
+          <div className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-medium shadow-lg">
+            {toast}
+          </div>
+        )}
       </div>
     );
   }
@@ -250,11 +387,12 @@ export const AdminPanel: React.FC<Props> = ({
         </button>
         <button
           type="button"
-          onClick={onSignOut}
-          className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+          disabled={loggingOut}
+          onClick={() => void handleAdminLogout()}
+          className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-60"
         >
           <LogOut className="w-3.5 h-3.5" />
-          Sign Out
+          Sign Out Admin
         </button>
       </div>
     </div>
